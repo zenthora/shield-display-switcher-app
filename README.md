@@ -25,6 +25,7 @@ Standalone, open-source per-app **display mode and refresh rate switcher** for *
 2. **Unlock 1440p / extended modes on NVIDIA Shield TV**:
    - **Settings -> Device Preferences -> About** -> click **Build** 7 times to enable **Developer Options**.
    - **Settings -> Device Preferences -> Developer Options -> HDMI** -> enable **Show all supported modes in custom display modes**.
+3. **Target / Development Device**: **NVIDIA Shield TV Pro (`mdarcy`)** running **SHIELD Experience `9.2.4` (`33.2.0.400`)** — Android 11 (SDK 30), build `RQ1A.210105.003.7825230_4387.0822`, security patch `2026-01-05`.
 
 ---
 
