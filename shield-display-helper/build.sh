@@ -1,16 +1,24 @@
-#!/data/data/com.termux/files/usr/bin/env bash
+#!/usr/bin/env bash
 set -euo pipefail
 
 APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BUILD_DIR="$APP_DIR/build"
+SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Android/Sdk}}"
+
+if { ! command -v aapt2 >/dev/null 2>&1 || ! command -v d8 >/dev/null 2>&1 || ! command -v apksigner >/dev/null 2>&1; } && [ -d "$SDK_ROOT/build-tools" ]; then
+    LATEST_BUILD_TOOLS="$(find "$SDK_ROOT/build-tools" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort -V | tail -n 1 || true)"
+    if [ -n "$LATEST_BUILD_TOOLS" ]; then
+        export PATH="$LATEST_BUILD_TOOLS:$PATH"
+    fi
+fi
 
 # Locate android.jar
 if [ -n "${ANDROID_JAR:-}" ] && [ -f "$ANDROID_JAR" ]; then
     :
 elif [ -n "${PREFIX:-}" ] && [ -f "$PREFIX/share/java/android.jar" ]; then
     ANDROID_JAR="$PREFIX/share/java/android.jar"
-else
-    ANDROID_JAR="$(ls -1v "$HOME"/Android/Sdk/platforms/android-*/android.jar 2>/dev/null | tail -n 1 || true)"
+elif [ -d "$SDK_ROOT/platforms" ]; then
+    ANDROID_JAR="$(find "$SDK_ROOT/platforms" -maxdepth 2 -type f -name 'android.jar' 2>/dev/null | sort -V | tail -n 1 || true)"
 fi
 
 if [ -z "${ANDROID_JAR:-}" ] || [ ! -f "$ANDROID_JAR" ]; then
@@ -21,7 +29,7 @@ fi
 # Locate framework resources (-I target for aapt2/aapt). Termux's android.jar omits resources.arsc.
 if [ -n "${ANDROID_RES_APK:-}" ] && [ -f "$ANDROID_RES_APK" ]; then
     :
-elif unzip -l "$ANDROID_JAR" 2>/dev/null | grep -q 'resources\.arsc'; then
+elif unzip -l "$ANDROID_JAR" resources.arsc >/dev/null 2>&1; then
     ANDROID_RES_APK="$ANDROID_JAR"
 elif [ -f "/system/framework/framework-res.apk" ]; then
     ANDROID_RES_APK="/system/framework/framework-res.apk"
@@ -113,5 +121,7 @@ apksigner sign \
     --key-pass "pass:$KEYSTORE_PASS" \
     --out "$BUILD_DIR/ShieldDisplayHelper.apk" \
     "$BUILD_DIR/unsigned.apk"
+
+apksigner verify "$BUILD_DIR/ShieldDisplayHelper.apk"
 
 ls -lh "$BUILD_DIR/ShieldDisplayHelper.apk"

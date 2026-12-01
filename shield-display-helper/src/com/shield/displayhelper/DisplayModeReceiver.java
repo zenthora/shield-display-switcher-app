@@ -32,7 +32,8 @@ public class DisplayModeReceiver extends BroadcastReceiver {
             // Fallback to startService
             try {
                 context.startService(serviceIntent);
-            } catch (Exception ignored) {}
+            } catch (Exception ignored) {
+            }
         }
     }
 }

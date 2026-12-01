@@ -34,16 +34,15 @@ public class DisplayModeService extends Service {
 
     private void createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            NotificationChannel channel = new NotificationChannel(
-                CHANNEL_ID,
-                "Display Mode Helper",
-                NotificationManager.IMPORTANCE_LOW
-            );
+            NotificationChannel channel =
+                    new NotificationChannel(
+                            CHANNEL_ID, "Display Mode Helper", NotificationManager.IMPORTANCE_LOW);
             channel.setDescription("Background display mode manager");
             channel.setSound(null, null);
             channel.enableVibration(false);
             channel.setShowBadge(false);
-            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            NotificationManager nm =
+                    (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
             if (nm != null) {
                 nm.createNotificationChannel(channel);
             }
@@ -57,12 +56,11 @@ public class DisplayModeService extends Service {
         } else {
             builder = new Notification.Builder(this);
         }
-        return builder
-            .setContentTitle("Shield Display Helper")
-            .setContentText(text)
-            .setSmallIcon(android.R.drawable.ic_menu_slideshow)
-            .setOngoing(true)
-            .build();
+        return builder.setContentTitle("Shield Display Helper")
+                .setContentText(text)
+                .setSmallIcon(android.R.drawable.ic_menu_slideshow)
+                .setOngoing(true)
+                .build();
     }
 
     @Override
@@ -102,7 +100,17 @@ public class DisplayModeService extends Service {
             int w = mode.getPhysicalWidth();
             int h = mode.getPhysicalHeight();
             float fps = mode.getRefreshRate();
-            Log.d(TAG, "Available mode: id=" + mode.getModeId() + " " + w + "x" + h + " @ " + fps + "Hz");
+            Log.d(
+                    TAG,
+                    "Available mode: id="
+                            + mode.getModeId()
+                            + " "
+                            + w
+                            + "x"
+                            + h
+                            + " @ "
+                            + fps
+                            + "Hz");
 
             if (w == 2560 && h == 1440 && fps > 100f) {
                 if (fps > bestFps) {
@@ -115,7 +123,9 @@ public class DisplayModeService extends Service {
         if (targetModeId == -1) {
             // Fallback: search for 1920x1080 @ 120Hz if 1440p is somehow not found
             for (Display.Mode mode : modes) {
-                if (mode.getPhysicalWidth() == 1920 && mode.getPhysicalHeight() == 1080 && mode.getRefreshRate() > 100f) {
+                if (mode.getPhysicalWidth() == 1920
+                        && mode.getPhysicalHeight() == 1080
+                        && mode.getRefreshRate() > 100f) {
                     targetModeId = mode.getModeId();
                     bestFps = mode.getRefreshRate();
                     break;
@@ -127,7 +137,11 @@ public class DisplayModeService extends Service {
             applyOverlayMode(targetModeId, "1440p 120Hz (id=" + targetModeId + ")");
         } else {
             Log.e(TAG, "No 120Hz mode found!");
-            Toast.makeText(this, "Display Helper: 1440p 120Hz mode not supported", Toast.LENGTH_SHORT).show();
+            Toast.makeText(
+                            this,
+                            "Display Helper: 1440p 120Hz mode not supported",
+                            Toast.LENGTH_SHORT)
+                    .show();
         }
     }
 
@@ -166,14 +180,15 @@ public class DisplayModeService extends Service {
                 layoutType = WindowManager.LayoutParams.TYPE_PHONE;
             }
 
-            WindowManager.LayoutParams params = new WindowManager.LayoutParams(
-                1, 1,
-                layoutType,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE |
-                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE |
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
-                PixelFormat.TRANSLUCENT
-            );
+            WindowManager.LayoutParams params =
+                    new WindowManager.LayoutParams(
+                            1,
+                            1,
+                            layoutType,
+                            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                                    | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                                    | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                            PixelFormat.TRANSLUCENT);
             params.gravity = Gravity.TOP | Gravity.START;
             params.preferredDisplayModeId = modeId;
 
@@ -189,7 +204,8 @@ public class DisplayModeService extends Service {
             Toast.makeText(this, "Display Mode: " + description, Toast.LENGTH_SHORT).show();
         } catch (Exception e) {
             Log.e(TAG, "Failed to apply overlay window: " + e.getMessage(), e);
-            Toast.makeText(this, "Failed to change mode: " + e.getMessage(), Toast.LENGTH_LONG).show();
+            Toast.makeText(this, "Failed to change mode: " + e.getMessage(), Toast.LENGTH_LONG)
+                    .show();
         }
     }
 

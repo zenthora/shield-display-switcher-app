@@ -35,7 +35,8 @@ public class MainActivity extends Activity {
         } else {
             // Default action when clicked in launcher
             serviceIntent.setAction("com.shield.MODE_120HZ");
-            Toast.makeText(this, "Shield Display Helper: Toggling 120Hz", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "Shield Display Helper: Toggling 120Hz", Toast.LENGTH_SHORT)
+                    .show();
         }
 
         if (intent.getExtras() != null) {

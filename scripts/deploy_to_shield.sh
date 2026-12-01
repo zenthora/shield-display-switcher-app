@@ -1,4 +1,4 @@
-#!/data/data/com.termux/files/usr/bin/env bash
+#!/usr/bin/env bash
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -12,7 +12,7 @@ for arg in "$@"; do
         --install-apk)
             INSTALL_APK=true
             ;;
-        -h|--help)
+        -h | --help)
             echo "Usage: $(basename "$0") [--install-apk] [host:port]"
             echo "  --install-apk  Also install shield-display-helper/prebuilt/ShieldDisplayHelper.apk via adb install -r"
             echo "  host:port      Override SHIELD_DEVICE (default: 192.168.1.128:5555)"
@@ -38,7 +38,7 @@ echo "=== Connecting to Shield TV Pro at $DEVICE ==="
 adb connect "$DEVICE"
 
 echo "Waiting for ADB authorization..."
-until adb -s "$DEVICE" get-state 2>/dev/null | grep -q "device"; do
+until [ "$(adb -s "$DEVICE" get-state 2>/dev/null || true)" = "device" ]; do
     echo "Device is still unauthorized. Please check your Shield TV screen and click 'Always allow from this computer' -> 'OK'."
     sleep 3
     adb connect "$DEVICE" >/dev/null 2>&1 || true
@@ -47,7 +47,7 @@ done
 echo "ADB Authorized successfully!"
 
 echo "=== Checking Tasker permissions ==="
-if adb -s "$DEVICE" shell pm list packages | grep -q "net.dinglisch.android.taskerm"; then
+if adb -s "$DEVICE" shell pm list packages net.dinglisch.android.taskerm | tr -d '\r' | grep -qx 'package:net\.dinglisch\.android\.taskerm'; then
     echo "Granting WRITE_SECURE_SETTINGS to Tasker..."
     adb -s "$DEVICE" shell pm grant net.dinglisch.android.taskerm android.permission.WRITE_SECURE_SETTINGS 2>/dev/null || true
     echo "Tasker found and permission granted."
@@ -68,7 +68,7 @@ if [ "$INSTALL_APK" = true ]; then
     adb -s "$DEVICE" install -r "$HELPER_APK"
 fi
 
-if adb -s "$DEVICE" shell pm list packages | grep -q "com.shield.displayhelper"; then
+if adb -s "$DEVICE" shell pm list packages com.shield.displayhelper | tr -d '\r' | grep -qx 'package:com\.shield\.displayhelper'; then
     echo "=== Ensuring SYSTEM_ALERT_WINDOW permission for com.shield.displayhelper ==="
     adb -s "$DEVICE" shell appops set com.shield.displayhelper SYSTEM_ALERT_WINDOW allow
 else
@@ -76,6 +76,6 @@ else
 fi
 
 echo "=== Verifying files on Shield TV ==="
-adb -s "$DEVICE" shell ls -la /storage/emulated/0/Download/Moonlight* /storage/emulated/0/Download/ShieldDisplayHelper.apk
+adb -s "$DEVICE" shell ls -la '/storage/emulated/0/Download/Moonlight*' /storage/emulated/0/Download/ShieldDisplayHelper.apk
 
 echo "=== Deployment complete! ==="

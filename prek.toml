@@ -25,11 +25,36 @@ hooks = [
 repo = "local"
 
 [[repos.hooks]]
+id = "shfmt"
+name = "shfmt"
+language = "system"
+stages = ["pre-commit"]
+entry = "shfmt -i 4 -ci -w"
+types = ["shell"]
+
+[[repos.hooks]]
+id = "shellcheck"
+name = "shellcheck"
+language = "system"
+stages = ["pre-commit"]
+entry = "shellcheck"
+types = ["shell"]
+
+[[repos.hooks]]
 id = "bash-syntax"
 name = "bash syntax check"
 language = "system"
+stages = ["pre-commit"]
 entry = "sh -c 'for f in \"$@\"; do bash -n \"$f\" || exit 1; done' _"
 types = ["shell"]
+
+[[repos.hooks]]
+id = "google-java-format"
+name = "google-java-format"
+language = "system"
+stages = ["pre-commit"]
+entry = "google-java-format --aosp -i"
+types = ["java"]
 
 [[repos.hooks]]
 id = "build-shield-display-helper"
@@ -38,7 +63,7 @@ language = "system"
 stages = ["pre-push"]
 pass_filenames = false
 always_run = true
-entry = "./shield-display-helper/build.sh"
+entry = "bash ./shield-display-helper/build.sh"
 
 [[repos.hooks]]
 id = "conventional-commit"
