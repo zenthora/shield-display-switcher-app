@@ -12,7 +12,7 @@ On NVIDIA Shield TV Pro (`mdarcy`, Android 11 / SDK 30), the system defaults to 
 
 1. **No Android 11 CLI mode switcher**: On Android 11, `cmd display` exposes no display-mode switching subcommand. Display mode changes require a window setting `WindowManager.LayoutParams.preferredDisplayModeId` (with `SYSTEM_ALERT_WINDOW`).
 2. **Package & ghost-state drift**: The active streaming client on Shield TV is `com.limelight.qiin` (Artemis/Moonlight fork), not `com.limelight`. In addition, both `com.shield.displayhelper` and `com.google.android.tts` existed on device as Ghost Packages (`pkg=null` with missing `/data/app/` directories), leaving no installed Android TTS engine (`tts_enabled_plugins=null`).
-3. **Tasker `559` vs `548` mismatch and strict stop-on-error**: Earlier Tasker XMLs emitted action code `559` intending a toast (`Flash`), because `.agents/skills/tasker-xml/SKILL.md` misdocumented `559` as `Flash`. In Tasker (`6.7.6-beta`), `559` is `Say` (TTS) and `548` is `Flash`. Without a TTS engine, `Say` (`559`) failed TTS initialization and aborted `Switch To 1440p120` before reaching `Send Intent` (`877`), because Tasker's `se` (Stop On Error) defaults to `true` when `<se>` is omitted.
+3. **Tasker `559` vs `548` mismatch and strict stop-on-error**: Earlier Tasker XMLs emitted action code `559` intending a toast (`Flash`), because an earlier Tasker XML reference misdocumented `559` as `Flash`. In Tasker (`6.7.6-beta`), `559` is `Say` (TTS) and `548` is `Flash`. Without a TTS engine, `Say` (`559`) failed TTS initialization and aborted `Switch To 1440p120` before reaching `Send Intent` (`877`), because Tasker's `se` (Stop On Error) defaults to `true` when `<se>` is omitted.
 
 ## Considered Options
 
