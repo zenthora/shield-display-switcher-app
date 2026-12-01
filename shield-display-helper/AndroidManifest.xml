@@ -1,12 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.shield.displayhelper"
-    android:versionCode="2"
-    android:versionName="1.1">
+    android:versionCode="3"
+    android:versionName="1.2">
 
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <uses-feature
         android:name="android.software.leanback"
@@ -34,6 +33,8 @@
                 <action android:name="com.shield.MODE_120HZ" />
                 <action android:name="com.shield.MODE_RESET" />
                 <action android:name="com.shield.MODE_SET" />
+                <action android:name="com.shield.MODE_TOGGLE" />
+                <action android:name="com.shield.MODE_LIST" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
@@ -46,6 +47,8 @@
                 <action android:name="com.shield.MODE_120HZ" />
                 <action android:name="com.shield.MODE_RESET" />
                 <action android:name="com.shield.MODE_SET" />
+                <action android:name="com.shield.MODE_TOGGLE" />
+                <action android:name="com.shield.MODE_LIST" />
             </intent-filter>
         </service>
 
@@ -57,7 +60,8 @@
                 <action android:name="com.shield.MODE_120HZ" />
                 <action android:name="com.shield.MODE_RESET" />
                 <action android:name="com.shield.MODE_SET" />
-                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="com.shield.MODE_TOGGLE" />
+                <action android:name="com.shield.MODE_LIST" />
             </intent-filter>
         </receiver>
 

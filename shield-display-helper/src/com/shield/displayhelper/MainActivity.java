@@ -5,8 +5,11 @@ import android.content.Intent;
 import android.os.Build;
 import android.os.Bundle;
 import android.util.Log;
-import android.widget.Toast;
 
+/**
+ * Translates launcher taps into {@link DisplayModeService#ACTION_MODE_TOGGLE} and forwards
+ * supported explicit activity intents to {@link DisplayModeService}.
+ */
 public class MainActivity extends Activity {
     private static final String TAG = "DisplayModeHelper";
 
@@ -25,18 +28,20 @@ public class MainActivity extends Activity {
     }
 
     private void handleIntent(Intent intent) {
-        if (intent == null) return;
+        if (intent == null) {
+            return;
+        }
         String action = intent.getAction();
         Log.i(TAG, "MainActivity handleIntent action: " + action);
 
         Intent serviceIntent = new Intent(this, DisplayModeService.class);
-        if (action != null) {
+        if (action == null || Intent.ACTION_MAIN.equals(action)) {
+            serviceIntent.setAction(DisplayModeService.ACTION_MODE_TOGGLE);
+        } else if (DisplayModeService.isSupportedAction(action)) {
             serviceIntent.setAction(action);
         } else {
-            // Default action when clicked in launcher
-            serviceIntent.setAction("com.shield.MODE_120HZ");
-            Toast.makeText(this, "Shield Display Helper: Toggling 120Hz", Toast.LENGTH_SHORT)
-                    .show();
+            Log.w(TAG, "MainActivity ignoring unsupported action: " + action);
+            return;
         }
 
         if (intent.getExtras() != null) {
