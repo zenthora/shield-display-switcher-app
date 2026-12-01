@@ -99,7 +99,7 @@ else
     exit 1
 fi
 
-# 5. Sign APK into build/ShieldDisplayHelper.apk (never overwrite prebuilt/)
+# 5. Sign APK into build/ShieldDisplayHelper.apk
 KEYSTORE="${KEYSTORE:-$BUILD_DIR/debug.keystore}"
 KEYSTORE_PASS="${KEYSTORE_PASS:-android}"
 KEY_ALIAS="${KEY_ALIAS:-androiddebugkey}"
