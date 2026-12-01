@@ -70,20 +70,19 @@ else
 fi
 
 # 2. Compile Java sources (target Java 8 bytecode for D8 compatibility)
+mapfile -t JAVA_SOURCES < <(find "$APP_DIR/src" "$BUILD_DIR/gen" -type f -name '*.java' | sort)
 javac -source 8 -target 8 -Xlint:-options \
     -cp "$ANDROID_JAR" \
     -d "$BUILD_DIR/classes" \
-    "$APP_DIR"/src/com/shield/displayhelper/*.java \
-    "$BUILD_DIR"/gen/com/shield/displayhelper/*.java
+    "${JAVA_SOURCES[@]}"
 
 # 3. Convert class files to classes.dex
+mapfile -t CLASS_FILES < <(find "$BUILD_DIR/classes" -type f -name '*.class' | sort)
 if command -v d8 >/dev/null 2>&1; then
-    d8 --min-api 26 --lib "$ANDROID_JAR" --output "$BUILD_DIR" \
-        "$BUILD_DIR"/classes/com/shield/displayhelper/*.class
+    d8 --min-api 26 --lib "$ANDROID_JAR" --output "$BUILD_DIR" "${CLASS_FILES[@]}"
 elif [ -n "${D8_JAR:-}" ] && [ -f "$D8_JAR" ]; then
     java -cp "$D8_JAR" com.android.tools.r8.D8 \
-        --min-api 26 --lib "$ANDROID_JAR" --output "$BUILD_DIR" \
-        "$BUILD_DIR"/classes/com/shield/displayhelper/*.class
+        --min-api 26 --lib "$ANDROID_JAR" --output "$BUILD_DIR" "${CLASS_FILES[@]}"
 else
     echo "Error: d8 not found in PATH and D8_JAR not set." >&2
     exit 1
@@ -99,7 +98,7 @@ else
     exit 1
 fi
 
-# 5. Sign APK into build/ShieldDisplayHelper.apk
+# 5. Sign APK into build/ShieldDisplaySwitcher.apk
 KEYSTORE="${KEYSTORE:-$BUILD_DIR/debug.keystore}"
 KEYSTORE_PASS="${KEYSTORE_PASS:-android}"
 KEY_ALIAS="${KEY_ALIAS:-androiddebugkey}"
@@ -119,9 +118,9 @@ apksigner sign \
     --ks-pass "pass:$KEYSTORE_PASS" \
     --ks-key-alias "$KEY_ALIAS" \
     --key-pass "pass:$KEYSTORE_PASS" \
-    --out "$BUILD_DIR/ShieldDisplayHelper.apk" \
+    --out "$BUILD_DIR/ShieldDisplaySwitcher.apk" \
     "$BUILD_DIR/unsigned.apk"
 
-apksigner verify "$BUILD_DIR/ShieldDisplayHelper.apk"
+apksigner verify "$BUILD_DIR/ShieldDisplaySwitcher.apk"
 
-ls -lh "$BUILD_DIR/ShieldDisplayHelper.apk"
+ls -lh "$BUILD_DIR/ShieldDisplaySwitcher.apk"

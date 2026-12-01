@@ -5,17 +5,19 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 INSTALL_APK=false
-SKIP_TASKER=false
+ENABLE_ACCESSIBILITY=false
 APK_PATH=""
 DEVICE_ARG=""
+PKG="com.shield.displayswitcher"
+ACCESSIBILITY_COMPONENT="$PKG/$PKG.DisplayWatcherService"
 
 usage() {
     cat <<EOF
-Usage: $(basename "$0") [--install-apk] [--apk PATH] [--skip-tasker] <host:port|serial>
-  --install-apk  Install the helper APK via adb install -r
-  --apk PATH     Use a specific APK file (default: shield-display-helper/build/ShieldDisplayHelper.apk)
-  --skip-tasker  Skip pushing Tasker XML profiles and checking Tasker permissions
-  host:port      Target ADB device (or set SHIELD_DEVICE env var)
+Usage: $(basename "$0") [--install-apk] [--enable-accessibility] [--apk PATH] <host:port|serial>
+  --install-apk           Install ShieldDisplaySwitcher.apk via adb install -r
+  --enable-accessibility  Enable DisplayWatcherService in enabled_accessibility_services
+  --apk PATH              Use a specific APK file (default: app/build/ShieldDisplaySwitcher.apk)
+  host:port               Target ADB device (or set SHIELD_DEVICE env var)
 EOF
 }
 
@@ -25,8 +27,8 @@ while [ "$#" -gt 0 ]; do
             INSTALL_APK=true
             shift
             ;;
-        --skip-tasker)
-            SKIP_TASKER=true
+        --enable-accessibility)
+            ENABLE_ACCESSIBILITY=true
             shift
             ;;
         --apk)
@@ -70,19 +72,16 @@ if ! command -v adb >/dev/null 2>&1; then
     exit 1
 fi
 
-TASKER_PRJ="$PROJECT_ROOT/tasker/Moonlight_120Hz.prj.xml"
-TASKER_OFFICIAL_PRJ="$PROJECT_ROOT/tasker/Moonlight_Official_120Hz.prj.xml"
-TASKER_PRF="$PROJECT_ROOT/tasker/Moonlight_Active.prf.xml"
-HELPER_APK="${APK_PATH:-$PROJECT_ROOT/shield-display-helper/build/ShieldDisplayHelper.apk}"
+APP_APK="${APK_PATH:-$PROJECT_ROOT/app/build/ShieldDisplaySwitcher.apk}"
 
-if [ -n "$APK_PATH" ] && [ ! -f "$HELPER_APK" ]; then
-    echo "Error: Specified APK not found: $HELPER_APK" >&2
+if [ -n "$APK_PATH" ] && [ ! -f "$APP_APK" ]; then
+    echo "Error: Specified APK not found: $APP_APK" >&2
     exit 1
 fi
 
-if [ ! -f "$HELPER_APK" ]; then
-    echo "=== Helper APK not found at $HELPER_APK; building from source ==="
-    bash "$PROJECT_ROOT/shield-display-helper/build.sh"
+if [ ! -f "$APP_APK" ]; then
+    echo "=== App APK not found at $APP_APK; building from source ==="
+    bash "$PROJECT_ROOT/app/build.sh"
 fi
 
 echo "=== Connecting to Shield TV at $DEVICE ==="
@@ -101,46 +100,43 @@ done
 
 echo "ADB authorized!"
 
-if [ "$SKIP_TASKER" = false ]; then
-    echo "=== Checking Tasker permissions ==="
-    if adb -s "$DEVICE" shell pm list packages net.dinglisch.android.taskerm | tr -d '\r' | grep -qx 'package:net\.dinglisch\.android\.taskerm'; then
-        echo "Granting WRITE_SECURE_SETTINGS to Tasker..."
-        adb -s "$DEVICE" shell pm grant net.dinglisch.android.taskerm android.permission.WRITE_SECURE_SETTINGS 2>/dev/null || true
-    else
-        echo "Note: Tasker (net.dinglisch.android.taskerm) not installed; skipping Tasker permission grant."
-    fi
-
-    echo "=== Pushing Tasker XML files to /storage/emulated/0/Download/ ==="
-    adb -s "$DEVICE" push "$TASKER_PRJ" /storage/emulated/0/Download/
-    if [ -f "$TASKER_OFFICIAL_PRJ" ]; then
-        adb -s "$DEVICE" push "$TASKER_OFFICIAL_PRJ" /storage/emulated/0/Download/
-    fi
-    adb -s "$DEVICE" push "$TASKER_PRF" /storage/emulated/0/Download/
-fi
-
 if [[ "$DEVICE" != *:* ]]; then
     echo "=== Enabling ADB TCP port 5555 ==="
     adb -s "$DEVICE" tcpip 5555 || true
 fi
 
-echo "=== Pushing ShieldDisplayHelper.apk to /storage/emulated/0/Download/ ==="
-adb -s "$DEVICE" push "$HELPER_APK" /storage/emulated/0/Download/ShieldDisplayHelper.apk
+echo "=== Pushing ShieldDisplaySwitcher.apk to /storage/emulated/0/Download/ ==="
+adb -s "$DEVICE" push "$APP_APK" /storage/emulated/0/Download/ShieldDisplaySwitcher.apk
 
 if [ "$INSTALL_APK" = true ]; then
-    echo "=== Installing ShieldDisplayHelper.apk ==="
-    if ! adb -s "$DEVICE" install -r "$HELPER_APK"; then
+    echo "=== Installing ShieldDisplaySwitcher.apk ==="
+    if ! adb -s "$DEVICE" install -r "$APP_APK"; then
         echo "Install failed (likely a signing-key mismatch with a previous debug build)." >&2
         echo "Uninstall the existing package first, then re-run:" >&2
-        echo "  adb -s \"$DEVICE\" uninstall com.shield.displayhelper" >&2
+        echo "  adb -s \"$DEVICE\" uninstall $PKG" >&2
         exit 1
     fi
 fi
 
-if adb -s "$DEVICE" shell pm list packages com.shield.displayhelper | tr -d '\r' | grep -qx 'package:com\.shield\.displayhelper'; then
-    echo "=== Granting SYSTEM_ALERT_WINDOW permission to com.shield.displayhelper ==="
-    adb -s "$DEVICE" shell appops set com.shield.displayhelper SYSTEM_ALERT_WINDOW allow
+if adb -s "$DEVICE" shell pm list packages "$PKG" | tr -d '\r' | grep -qx "package:${PKG//./\\.}"; then
+    echo "=== Granting SYSTEM_ALERT_WINDOW permission to $PKG ==="
+    adb -s "$DEVICE" shell appops set "$PKG" SYSTEM_ALERT_WINDOW allow
+
+    if [ "$ENABLE_ACCESSIBILITY" = true ]; then
+        echo "=== Enabling Accessibility watcher service ($ACCESSIBILITY_COMPONENT) ==="
+        EXISTING_SERVICES="$(adb -s "$DEVICE" shell settings get secure enabled_accessibility_services | tr -d '\r' || true)"
+        if [ -z "$EXISTING_SERVICES" ] || [ "$EXISTING_SERVICES" = "null" ]; then
+            NEW_SERVICES="$ACCESSIBILITY_COMPONENT"
+        elif echo "$EXISTING_SERVICES" | grep -qF "$ACCESSIBILITY_COMPONENT" || echo "$EXISTING_SERVICES" | grep -qF "$PKG/.DisplayWatcherService"; then
+            NEW_SERVICES="$EXISTING_SERVICES"
+        else
+            NEW_SERVICES="$EXISTING_SERVICES:$ACCESSIBILITY_COMPONENT"
+        fi
+        adb -s "$DEVICE" shell settings put secure enabled_accessibility_services "$NEW_SERVICES"
+        adb -s "$DEVICE" shell settings put secure accessibility_enabled 1
+    fi
 else
-    echo "Note: com.shield.displayhelper is not installed yet. Re-run with --install-apk or sideload /storage/emulated/0/Download/ShieldDisplayHelper.apk."
+    echo "Note: $PKG is not installed yet. Re-run with --install-apk or sideload /storage/emulated/0/Download/ShieldDisplaySwitcher.apk."
 fi
 
 echo "=== Deployment complete! ==="

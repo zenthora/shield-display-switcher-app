@@ -57,13 +57,13 @@ entry = "google-java-format --aosp -i"
 types = ["java"]
 
 [[repos.hooks]]
-id = "build-shield-display-helper"
-name = "build ShieldDisplayHelper APK"
+id = "build-shield-display-switcher"
+name = "build ShieldDisplaySwitcher APK"
 language = "system"
 stages = ["pre-push"]
 pass_filenames = false
 always_run = true
-entry = "bash ./shield-display-helper/build.sh"
+entry = "bash ./app/build.sh"
 
 [[repos.hooks]]
 id = "conventional-commit"

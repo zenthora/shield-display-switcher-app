@@ -1,0 +1,232 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#090E14"
+    android:fillViewport="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingLeft="40dp"
+        android:paddingRight="40dp"
+        android:paddingTop="28dp"
+        android:paddingBottom="32dp">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/app_name"
+            android:textColor="#FFFFFF"
+            android:textSize="28sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:layout_marginBottom="18dp"
+            android:text="Per-app HDMI display mode &amp; 120Hz switcher for Android TV"
+            android:textColor="#9BB0C4"
+            android:textSize="14sp" />
+
+        <!-- Status Card -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="@drawable/tv_card_bg"
+            android:orientation="vertical"
+            android:padding="18dp">
+
+            <TextView
+                android:id="@+id/tv_active_mode"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Active HDMI Mode: ..."
+                android:textColor="#E8F1F8"
+                android:textSize="16sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tv_overlay_state"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:text="Overlay Override: Inactive"
+                android:textColor="#9BB0C4"
+                android:textSize="14sp" />
+
+            <TextView
+                android:id="@+id/tv_permissions_status"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:text="Overlay Permission: ... | Watcher Service: ..."
+                android:textColor="#9BB0C4"
+                android:textSize="14sp" />
+
+            <TextView
+                android:id="@+id/tv_dev_options_hint"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:background="#2A1F0D"
+                android:padding="10dp"
+                android:text="Tip: 1440p or 120Hz modes are not exposed by your display. On NVIDIA Shield TV, enable Developer Options -> HDMI -> Show all supported modes in custom display modes."
+                android:textColor="#FFD166"
+                android:textSize="13sp"
+                android:visibility="gone" />
+        </LinearLayout>
+
+        <!-- Primary Quick Actions -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btn_toggle_120hz"
+                android:layout_width="0dp"
+                android:layout_height="52dp"
+                android:layout_weight="1"
+                android:layout_marginRight="10dp"
+                android:background="@drawable/tv_button_bg"
+                android:focusable="true"
+                android:focusableInTouchMode="false"
+                android:text="Toggle 120Hz"
+                android:textAllCaps="false"
+                android:textColor="#FFFFFF"
+                android:textSize="15sp" />
+
+            <Button
+                android:id="@+id/btn_browse_modes"
+                android:layout_width="0dp"
+                android:layout_height="52dp"
+                android:layout_weight="1"
+                android:layout_marginRight="10dp"
+                android:background="@drawable/tv_button_bg"
+                android:focusable="true"
+                android:focusableInTouchMode="false"
+                android:text="Browse &amp; Test Modes"
+                android:textAllCaps="false"
+                android:textColor="#FFFFFF"
+                android:textSize="15sp" />
+
+            <Button
+                android:id="@+id/btn_permissions"
+                android:layout_width="0dp"
+                android:layout_height="52dp"
+                android:layout_weight="1"
+                android:background="@drawable/tv_button_bg"
+                android:focusable="true"
+                android:focusableInTouchMode="false"
+                android:text="Permissions &amp; Setup"
+                android:textAllCaps="false"
+                android:textColor="#FFFFFF"
+                android:textSize="15sp" />
+        </LinearLayout>
+
+        <!-- Watcher Settings Row -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btn_watcher_toggle"
+                android:layout_width="0dp"
+                android:layout_height="48dp"
+                android:layout_weight="1"
+                android:layout_marginRight="10dp"
+                android:background="@drawable/tv_button_bg"
+                android:focusable="true"
+                android:focusableInTouchMode="false"
+                android:text="Auto-Switch Watcher: ON"
+                android:textAllCaps="false"
+                android:textColor="#E8F1F8"
+                android:textSize="14sp" />
+
+            <Button
+                android:id="@+id/btn_debounce"
+                android:layout_width="0dp"
+                android:layout_height="48dp"
+                android:layout_weight="1"
+                android:layout_marginRight="10dp"
+                android:background="@drawable/tv_button_bg"
+                android:focusable="true"
+                android:focusableInTouchMode="false"
+                android:text="Exit Debounce: 3.0s"
+                android:textAllCaps="false"
+                android:textColor="#E8F1F8"
+                android:textSize="14sp" />
+
+            <Button
+                android:id="@+id/btn_toasts_toggle"
+                android:layout_width="0dp"
+                android:layout_height="48dp"
+                android:layout_weight="1"
+                android:background="@drawable/tv_button_bg"
+                android:focusable="true"
+                android:focusableInTouchMode="false"
+                android:text="Switch Toasts: ON"
+                android:textAllCaps="false"
+                android:textColor="#E8F1F8"
+                android:textSize="14sp" />
+        </LinearLayout>
+
+        <!-- Per-App Rules Header -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="22dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="Per-App Display Rules"
+                android:textColor="#FFFFFF"
+                android:textSize="19sp"
+                android:textStyle="bold" />
+
+            <Button
+                android:id="@+id/btn_add_rule"
+                android:layout_width="wrap_content"
+                android:layout_height="46dp"
+                android:paddingLeft="18dp"
+                android:paddingRight="18dp"
+                android:background="@drawable/tv_button_bg"
+                android:focusable="true"
+                android:focusableInTouchMode="false"
+                android:text="+ Add App Rule"
+                android:textAllCaps="false"
+                android:textColor="#76B900"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/tv_rules_empty"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/tv_card_bg"
+            android:padding="16dp"
+            android:text="No per-app rules configured yet. Select '+ Add App Rule' to bind an app (such as Artemis, Moonlight, or Kodi) to a specific display mode."
+            android:textColor="#9BB0C4"
+            android:textSize="14sp" />
+
+        <LinearLayout
+            android:id="@+id/rules_container"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:orientation="vertical" />
+
+    </LinearLayout>
+</ScrollView>

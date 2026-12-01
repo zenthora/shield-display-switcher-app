@@ -1,4 +1,4 @@
-package com.shield.displayhelper;
+package com.shield.displayswitcher;
 
 import android.app.Notification;
 import android.app.NotificationChannel;
@@ -9,7 +9,9 @@ import android.content.Intent;
 import android.graphics.PixelFormat;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
 import android.provider.Settings;
 import android.util.Log;
 import android.view.Display;
@@ -18,35 +20,60 @@ import android.view.View;
 import android.view.WindowManager;
 import android.widget.Toast;
 
-import java.util.Locale;
-
 /**
- * Foreground service that attaches a 1x1 non-focusable {@code TYPE_APPLICATION_OVERLAY} view with
- * {@code preferredDisplayModeId} to hold a requested HDMI display mode on Android TV.
+ * Foreground service holding a 1x1 non-focusable {@code TYPE_APPLICATION_OVERLAY} view with {@code
+ * preferredDisplayModeId} to force the active HDMI display mode without stealing focus.
  */
 public class DisplayModeService extends Service {
-    private static final String TAG = "DisplayModeHelper";
-    private static final String CHANNEL_ID = "display_helper_channel";
+    private static final String TAG = "DisplaySwitcher";
+    private static final String CHANNEL_ID = "display_switcher_channel";
     private static final int NOTIF_ID = 1001;
-    private static final float FPS_TOLERANCE_HZ = 2.0f;
 
     public static final String ACTION_MODE_120HZ = "com.shield.MODE_120HZ";
     public static final String ACTION_MODE_SET = "com.shield.MODE_SET";
     public static final String ACTION_MODE_RESET = "com.shield.MODE_RESET";
     public static final String ACTION_MODE_TOGGLE = "com.shield.MODE_TOGGLE";
     public static final String ACTION_MODE_LIST = "com.shield.MODE_LIST";
+    public static final String ACTION_CONFIRM_MODE = "com.shield.displayswitcher.CONFIRM_MODE";
+    public static final String ACTION_STATE_CHANGED = "com.shield.displayswitcher.STATE_CHANGED";
+
+    public static final String EXTRA_MODE_ID = "mode_id";
+    public static final String EXTRA_WIDTH = "width";
+    public static final String EXTRA_HEIGHT = "height";
+    public static final String EXTRA_FPS = "fps";
+    public static final String EXTRA_SILENT = "silent";
+    public static final String EXTRA_SOURCE_PACKAGE = "source_package";
+    public static final String EXTRA_AUTO_REVERT_MS = "auto_revert_ms";
+
+    private static volatile int sActiveOverlayModeId = 0;
+    private static volatile String sActiveOverlayDescription = "";
+    private static volatile String sActiveSourcePackage = "";
 
     private WindowManager mWindowManager;
     private View mOverlayView;
     private int mCurrentModeId = 0;
+    private final Handler mHandler = new Handler(Looper.getMainLooper());
+    private Runnable mAutoRevertRunnable;
 
-    /** Returns true when {@code action} is one of the display-helper actions. */
-    public static boolean isSupportedAction(String action) {
+    /** Returns true when {@code action} is part of the public {@code com.shield.MODE_*} API. */
+    public static boolean isSupportedPublicAction(String action) {
         return ACTION_MODE_120HZ.equals(action)
                 || ACTION_MODE_SET.equals(action)
                 || ACTION_MODE_RESET.equals(action)
                 || ACTION_MODE_TOGGLE.equals(action)
                 || ACTION_MODE_LIST.equals(action);
+    }
+
+    public static int getActiveOverlayModeId() {
+        return sActiveOverlayModeId;
+    }
+
+    public static String getActiveOverlayDescription() {
+        return sActiveOverlayDescription;
+    }
+
+    public static String getActiveRulePackage() {
+        return sActiveSourcePackage;
     }
 
     @Override
@@ -60,7 +87,9 @@ public class DisplayModeService extends Service {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             NotificationChannel channel =
                     new NotificationChannel(
-                            CHANNEL_ID, "Display Mode Helper", NotificationManager.IMPORTANCE_LOW);
+                            CHANNEL_ID,
+                            "Shield Display Switcher",
+                            NotificationManager.IMPORTANCE_LOW);
             channel.setDescription("Background display mode manager");
             channel.setSound(null, null);
             channel.enableVibration(false);
@@ -80,7 +109,7 @@ public class DisplayModeService extends Service {
         } else {
             builder = new Notification.Builder(this);
         }
-        return builder.setContentTitle("Shield Display Helper")
+        return builder.setContentTitle("Shield Display Switcher")
                 .setContentText(text)
                 .setSmallIcon(android.R.drawable.ic_menu_slideshow)
                 .setOngoing(true)
@@ -89,43 +118,54 @@ public class DisplayModeService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        // Satisfy Android 8+ startForegroundService() contract immediately on every start.
         if (mOverlayView == null) {
             startForeground(NOTIF_ID, buildNotification("Processing display mode..."));
         }
 
         String action = intent != null ? intent.getAction() : null;
         Bundle extras = intent != null ? intent.getExtras() : null;
-        boolean silent = readBooleanExtra(extras, "silent", false);
+        boolean silent = readBooleanExtra(extras, EXTRA_SILENT, false);
         Log.i(TAG, "DisplayModeService onStartCommand action: " + action);
 
+        if (ACTION_CONFIRM_MODE.equals(action)) {
+            cancelAutoRevert();
+            showToast("Display Mode confirmed", silent);
+            finishIfIdle();
+            return START_NOT_STICKY;
+        }
+
+        cancelAutoRevert();
+
         if (ACTION_MODE_120HZ.equals(action)) {
-            switchTo1440p120(silent);
+            switchTo1440p120(silent, readStringExtra(extras, EXTRA_SOURCE_PACKAGE, ""));
         } else if (ACTION_MODE_RESET.equals(action)) {
             resetDisplayMode(silent);
         } else if (ACTION_MODE_SET.equals(action)) {
             if (extras != null) {
-                int modeId = readIntExtra(extras, "mode_id", 0);
-                int width = readIntExtra(extras, "width", 0);
-                int height = readIntExtra(extras, "height", 0);
-                float fps = readFloatExtra(extras, "fps", 0f);
-                applyMode(modeId, width, height, fps, silent);
+                int modeId = readIntExtra(extras, EXTRA_MODE_ID, 0);
+                int width = readIntExtra(extras, EXTRA_WIDTH, 0);
+                int height = readIntExtra(extras, EXTRA_HEIGHT, 0);
+                float fps = readFloatExtra(extras, EXTRA_FPS, 0f);
+                String sourcePkg = readStringExtra(extras, EXTRA_SOURCE_PACKAGE, "");
+                long autoRevertMs = readIntExtra(extras, EXTRA_AUTO_REVERT_MS, 0);
+                applyMode(modeId, width, height, fps, sourcePkg, autoRevertMs, silent);
             } else {
                 Log.w(TAG, "MODE_SET called without extras");
-                showToast("Display Helper: MODE_SET requires mode_id or width/height", silent);
+                showToast("MODE_SET requires mode_id or width/height", silent);
             }
         } else if (ACTION_MODE_TOGGLE.equals(action)) {
             if (mOverlayView != null) {
                 resetDisplayMode(silent);
             } else {
-                int modeId = readIntExtra(extras, "mode_id", 0);
-                int width = readIntExtra(extras, "width", 0);
-                int height = readIntExtra(extras, "height", 0);
-                float fps = readFloatExtra(extras, "fps", 0f);
+                int modeId = readIntExtra(extras, EXTRA_MODE_ID, 0);
+                int width = readIntExtra(extras, EXTRA_WIDTH, 0);
+                int height = readIntExtra(extras, EXTRA_HEIGHT, 0);
+                float fps = readFloatExtra(extras, EXTRA_FPS, 0f);
+                String sourcePkg = readStringExtra(extras, EXTRA_SOURCE_PACKAGE, "");
                 if (modeId > 0 || (width > 0 && height > 0)) {
-                    applyMode(modeId, width, height, fps, silent);
+                    applyMode(modeId, width, height, fps, sourcePkg, 0L, silent);
                 } else {
-                    switchTo1440p120(silent);
+                    switchTo1440p120(silent, sourcePkg);
                 }
             }
         } else if (ACTION_MODE_LIST.equals(action)) {
@@ -134,126 +174,71 @@ public class DisplayModeService extends Service {
             Log.w(TAG, "Ignoring unsupported action: " + action);
         }
 
+        finishIfIdle();
+        return START_NOT_STICKY;
+    }
+
+    private void finishIfIdle() {
         if (mOverlayView == null) {
             stopForeground(true);
             stopSelf();
         }
-
-        return START_NOT_STICKY;
     }
 
-    private void switchTo1440p120(boolean silent) {
-        Display display = mWindowManager != null ? mWindowManager.getDefaultDisplay() : null;
-        if (display == null) {
-            Log.e(TAG, "Default display unavailable");
-            showToast("Display Helper: Default display unavailable", silent);
-            return;
-        }
-        Display.Mode[] modes = display.getSupportedModes();
-        Display.Mode best1440p = null;
-        Display.Mode best1080p = null;
-
-        for (Display.Mode mode : modes) {
-            int w = mode.getPhysicalWidth();
-            int h = mode.getPhysicalHeight();
-            float fps = mode.getRefreshRate();
-            Log.d(TAG, "Available mode: " + formatMode(mode));
-
-            if (fps > 100f) {
-                if (w == 2560 && h == 1440) {
-                    if (best1440p == null || fps > best1440p.getRefreshRate()) {
-                        best1440p = mode;
-                    }
-                } else if (w == 1920 && h == 1080) {
-                    if (best1080p == null || fps > best1080p.getRefreshRate()) {
-                        best1080p = mode;
-                    }
-                }
-            }
-        }
-
-        Display.Mode chosen = best1440p != null ? best1440p : best1080p;
+    private void switchTo1440p120(boolean silent, String sourcePkg) {
+        Display.Mode[] modes = DisplayModeHelper.getSupportedModes(this);
+        Display.Mode chosen = DisplayModeHelper.findBest120HzMode(modes);
         if (chosen != null) {
-            applyOverlayMode(chosen.getModeId(), formatMode(chosen), silent);
+            applyOverlayMode(
+                    chosen.getModeId(),
+                    DisplayModeHelper.formatMode(chosen),
+                    sourcePkg,
+                    0L,
+                    silent);
         } else {
             Log.e(TAG, "No 120Hz mode found (checked 2560x1440 and 1920x1080 > 100Hz)");
-            showToast("Display Helper: No 120Hz mode supported", silent);
+            showToast("No 120Hz mode supported by display", silent);
         }
     }
 
-    private void applyMode(int modeId, int targetW, int targetH, float targetFps, boolean silent) {
-        Display display = mWindowManager != null ? mWindowManager.getDefaultDisplay() : null;
-        if (display == null) {
-            Log.e(TAG, "Default display unavailable");
-            showToast("Display Helper: Default display unavailable", silent);
+    private void applyMode(
+            int modeId,
+            int targetW,
+            int targetH,
+            float targetFps,
+            String sourcePkg,
+            long autoRevertMs,
+            boolean silent) {
+        if (modeId <= 0 && (targetW <= 0 || targetH <= 0)) {
+            Log.e(TAG, "Invalid mode request: modeId=" + modeId + " " + targetW + "x" + targetH);
+            showToast("Invalid mode request", silent);
             return;
         }
-        Display.Mode[] modes = display.getSupportedModes();
-
-        if (modeId > 0) {
-            for (Display.Mode mode : modes) {
-                if (mode.getModeId() == modeId) {
-                    applyOverlayMode(modeId, formatMode(mode), silent);
-                    return;
-                }
-            }
-            Log.e(TAG, "Requested mode_id not supported: " + modeId);
-            showToast("Display Helper: mode_id " + modeId + " not supported", silent);
-            return;
-        }
-
-        if (targetW <= 0 || targetH <= 0) {
-            Log.e(TAG, "Invalid dimensions: " + targetW + "x" + targetH);
-            showToast("Display Helper: Invalid width/height", silent);
-            return;
-        }
-
-        Display.Mode bestMatch = null;
-        float bestDiff = Float.MAX_VALUE;
-
-        for (Display.Mode mode : modes) {
-            if (mode.getPhysicalWidth() == targetW && mode.getPhysicalHeight() == targetH) {
-                float fps = mode.getRefreshRate();
-                if (targetFps > 0f) {
-                    float diff = Math.abs(fps - targetFps);
-                    if (diff <= FPS_TOLERANCE_HZ && diff < bestDiff) {
-                        bestDiff = diff;
-                        bestMatch = mode;
-                    }
-                } else if (bestMatch == null || fps > bestMatch.getRefreshRate()) {
-                    bestMatch = mode;
-                }
-            }
-        }
-
-        if (bestMatch != null) {
-            applyOverlayMode(bestMatch.getModeId(), formatMode(bestMatch), silent);
+        Display.Mode[] modes = DisplayModeHelper.getSupportedModes(this);
+        Display.Mode match =
+                DisplayModeHelper.findBestMode(modes, modeId, targetW, targetH, targetFps);
+        if (match != null) {
+            applyOverlayMode(
+                    match.getModeId(),
+                    DisplayModeHelper.formatMode(match),
+                    sourcePkg,
+                    autoRevertMs,
+                    silent);
         } else {
-            String requested =
-                    targetFps > 0f
-                            ? String.format(Locale.US, "%dx%d@%.2fHz", targetW, targetH, targetFps)
-                            : (targetW + "x" + targetH);
-            Log.e(TAG, "Requested mode not found: " + requested);
-            showToast("Display Helper: Mode not supported: " + requested, silent);
+            Log.e(TAG, "Requested mode not found: " + targetW + "x" + targetH + "@" + targetFps);
+            showToast("Requested mode not supported", silent);
         }
     }
 
     private void listSupportedModes(boolean silent) {
-        Display display = mWindowManager != null ? mWindowManager.getDefaultDisplay() : null;
-        if (display == null) {
-            Log.e(TAG, "Default display unavailable");
-            showToast("Display Helper: Default display unavailable", silent);
-            return;
-        }
-
-        Display.Mode activeMode = display.getMode();
-        Display.Mode[] modes = display.getSupportedModes();
+        Display.Mode activeMode = DisplayModeHelper.getActiveMode(this);
+        Display.Mode[] modes = DisplayModeHelper.getSupportedModes(this);
         Log.i(
                 TAG,
                 "Supported display modes ("
                         + modes.length
                         + "), active="
-                        + formatMode(activeMode)
+                        + DisplayModeHelper.formatMode(activeMode)
                         + ", overlayModeId="
                         + mCurrentModeId);
         for (Display.Mode mode : modes) {
@@ -261,17 +246,21 @@ public class DisplayModeService extends Service {
                     (activeMode != null && mode.getModeId() == activeMode.getModeId())
                             ? " [ACTIVE]"
                             : "";
-            Log.i(TAG, "  mode: " + formatMode(mode) + marker);
+            Log.i(TAG, "  mode: " + DisplayModeHelper.formatMode(mode) + marker);
         }
-
         String summary =
                 activeMode != null
-                        ? ("Active: " + formatMode(activeMode) + " (" + modes.length + " modes)")
+                        ? ("Active: "
+                                + DisplayModeHelper.formatMode(activeMode)
+                                + " ("
+                                + modes.length
+                                + " modes)")
                         : (modes.length + " supported modes logged");
         showToast(summary, silent);
     }
 
-    private void applyOverlayMode(int modeId, String description, boolean silent) {
+    private void applyOverlayMode(
+            int modeId, String description, String sourcePkg, long autoRevertMs, boolean silent) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) {
             Log.e(
                     TAG,
@@ -279,17 +268,23 @@ public class DisplayModeService extends Service {
                             + "adb shell appops set "
                             + getPackageName()
                             + " SYSTEM_ALERT_WINDOW allow");
-            showToast("Display Helper: Grant 'Display over other apps' permission", silent);
+            showToast("Grant 'Display over other apps' permission first", silent);
+            return;
+        }
+        if (mWindowManager == null) {
+            Log.e(TAG, "WindowManager unavailable");
             return;
         }
 
+        final int priorModeId = mCurrentModeId;
+        final String priorDescription = sActiveOverlayDescription;
+        final String priorSourcePkg = sActiveSourcePackage;
+
         try {
-            int layoutType;
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                layoutType = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY;
-            } else {
-                layoutType = WindowManager.LayoutParams.TYPE_PHONE;
-            }
+            int layoutType =
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                            ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                            : WindowManager.LayoutParams.TYPE_PHONE;
 
             WindowManager.LayoutParams params =
                     new WindowManager.LayoutParams(
@@ -311,15 +306,55 @@ public class DisplayModeService extends Service {
             }
 
             mCurrentModeId = modeId;
+            sActiveOverlayModeId = modeId;
+            sActiveOverlayDescription = description;
+            sActiveSourcePackage = sourcePkg != null ? sourcePkg : "";
+
             startForeground(NOTIF_ID, buildNotification("Active: " + description));
             Log.i(TAG, "Switched display to: " + description);
             showToast("Display Mode: " + description, silent);
+            notifyStateChanged();
+
+            if (autoRevertMs > 0L) {
+                scheduleAutoRevert(autoRevertMs, priorModeId, priorDescription, priorSourcePkg);
+            }
         } catch (Exception e) {
             Log.e(TAG, "Failed to apply overlay window: " + e.getMessage(), e);
             if (!silent) {
                 Toast.makeText(this, "Failed to change mode: " + e.getMessage(), Toast.LENGTH_LONG)
                         .show();
             }
+        }
+    }
+
+    private void scheduleAutoRevert(
+            long delayMs,
+            final int priorModeId,
+            final String priorDescription,
+            final String priorSourcePkg) {
+        cancelAutoRevert();
+        mAutoRevertRunnable =
+                new Runnable() {
+                    @Override
+                    public void run() {
+                        mAutoRevertRunnable = null;
+                        Log.w(TAG, "Mode confirmation timed out; auto-reverting display mode.");
+                        if (priorModeId > 0) {
+                            applyOverlayMode(
+                                    priorModeId, priorDescription, priorSourcePkg, 0L, false);
+                        } else {
+                            resetDisplayMode(false);
+                            finishIfIdle();
+                        }
+                    }
+                };
+        mHandler.postDelayed(mAutoRevertRunnable, delayMs);
+    }
+
+    private void cancelAutoRevert() {
+        if (mAutoRevertRunnable != null) {
+            mHandler.removeCallbacks(mAutoRevertRunnable);
+            mAutoRevertRunnable = null;
         }
     }
 
@@ -334,29 +369,26 @@ public class DisplayModeService extends Service {
             }
             mOverlayView = null;
             mCurrentModeId = 0;
+            sActiveOverlayModeId = 0;
+            sActiveOverlayDescription = "";
+            sActiveSourcePackage = "";
+            notifyStateChanged();
         } else {
             Log.i(TAG, "No active overlay to reset.");
             showToast("Display Mode: Already Default", silent);
         }
     }
 
+    private void notifyStateChanged() {
+        Intent update = new Intent(ACTION_STATE_CHANGED);
+        update.setPackage(getPackageName());
+        sendBroadcast(update);
+    }
+
     private void showToast(String message, boolean silent) {
         if (!silent) {
             Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
         }
-    }
-
-    private static String formatMode(Display.Mode mode) {
-        if (mode == null) {
-            return "unknown";
-        }
-        return String.format(
-                Locale.US,
-                "%dx%d @ %.2fHz (id=%d)",
-                mode.getPhysicalWidth(),
-                mode.getPhysicalHeight(),
-                mode.getRefreshRate(),
-                mode.getModeId());
     }
 
     @SuppressWarnings("deprecation")
@@ -412,8 +444,18 @@ public class DisplayModeService extends Service {
         return defaultValue;
     }
 
+    @SuppressWarnings("deprecation")
+    private static String readStringExtra(Bundle extras, String key, String defaultValue) {
+        if (extras == null || !extras.containsKey(key)) {
+            return defaultValue;
+        }
+        Object value = extras.get(key);
+        return value instanceof String ? (String) value : defaultValue;
+    }
+
     @Override
     public void onDestroy() {
+        cancelAutoRevert();
         if (mOverlayView != null) {
             resetDisplayMode(true);
         }

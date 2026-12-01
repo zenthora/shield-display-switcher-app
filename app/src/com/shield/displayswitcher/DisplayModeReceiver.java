@@ -1,4 +1,4 @@
-package com.shield.displayhelper;
+package com.shield.displayswitcher;
 
 import android.content.BroadcastReceiver;
 import android.content.Context;
@@ -7,16 +7,16 @@ import android.os.Build;
 import android.util.Log;
 
 /**
- * Exported broadcast receiver that forwards supported display-mode intents to {@link
- * DisplayModeService} without stealing foreground focus.
+ * Exported broadcast receiver preserving the {@code com.shield.MODE_*} automation API for ADB, Home
+ * Assistant, and button mappers.
  */
 public class DisplayModeReceiver extends BroadcastReceiver {
-    private static final String TAG = "DisplayModeHelper";
+    private static final String TAG = "DisplaySwitcher";
 
     @Override
     public void onReceive(Context context, Intent intent) {
         String action = intent != null ? intent.getAction() : null;
-        if (!DisplayModeService.isSupportedAction(action)) {
+        if (!DisplayModeService.isSupportedPublicAction(action)) {
             Log.w(TAG, "DisplayModeReceiver ignoring unsupported action: " + action);
             return;
         }
@@ -36,7 +36,6 @@ public class DisplayModeReceiver extends BroadcastReceiver {
             }
         } catch (Exception e) {
             Log.e(TAG, "Error starting DisplayModeService: " + e.getMessage(), e);
-            // Fallback to startService
             try {
                 context.startService(serviceIntent);
             } catch (Exception ignored) {
