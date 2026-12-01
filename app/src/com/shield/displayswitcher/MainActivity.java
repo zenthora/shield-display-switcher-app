@@ -146,7 +146,7 @@ public class MainActivity extends Activity {
                 new View.OnClickListener() {
                     @Override
                     public void onClick(View v) {
-                        showWatcherModeDialog();
+                        toggleAutoSwitch();
                     }
                 });
         mBtnDebounce.setOnClickListener(
@@ -228,39 +228,28 @@ public class MainActivity extends Activity {
         boolean canOverlay =
                 Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(this);
         boolean hasUsage = DisplayModeHelper.hasUsageStatsPermission(this);
-        boolean accessibilityReady = DisplayModeHelper.isAccessibilityServiceEnabled(this);
-        String watcherMode = mRuleStore.getWatcherMode();
+        boolean autoSwitchOn = mRuleStore.isWatcherEnabled();
 
         String watcherStateLabel;
-        boolean watcherHealthy;
-        if (RuleStore.WATCHER_MODE_USAGE_STATS.equals(watcherMode)) {
-            watcherHealthy = hasUsage;
-            watcherStateLabel =
-                    "Usage Access ("
-                            + (UsageWatcherService.isRunning()
-                                    ? "Running"
-                                    : (hasUsage ? "Starting" : "Needs Permission"))
-                            + ")";
-        } else if (RuleStore.WATCHER_MODE_ACCESSIBILITY.equals(watcherMode)) {
-            watcherHealthy = accessibilityReady;
-            watcherStateLabel =
-                    "Accessibility (" + (accessibilityReady ? "Enabled" : "Disabled") + ")";
+        if (!autoSwitchOn) {
+            watcherStateLabel = "Off";
+        } else if (!hasUsage) {
+            watcherStateLabel = "Needs Permission";
+        } else if (UsageWatcherService.isRunning()) {
+            watcherStateLabel = "Running";
         } else {
-            watcherHealthy = true;
-            watcherStateLabel = "Off (Manual / Intents Only)";
+            watcherStateLabel = "Starting";
         }
 
         mTvPermissionsStatus.setText(
                 "Overlay: "
                         + (canOverlay ? "Granted" : "Missing")
+                        + " | Usage Access: "
+                        + (hasUsage ? "Granted" : "Missing")
                         + " | Watcher: "
-                        + watcherStateLabel
-                        + (accessibilityReady
-                                        && !RuleStore.WATCHER_MODE_ACCESSIBILITY.equals(watcherMode)
-                                ? " | Accessibility: ON"
-                                : ""));
+                        + watcherStateLabel);
         mTvPermissionsStatus.setTextColor(
-                (canOverlay && watcherHealthy)
+                (canOverlay && (!autoSwitchOn || hasUsage))
                         ? Color.parseColor("#A4E832")
                         : Color.parseColor("#FFD166"));
 
@@ -269,7 +258,7 @@ public class MainActivity extends Activity {
                         || !DisplayModeHelper.hasHighRefreshMode(supported);
         mTvDevOptionsHint.setVisibility(showDevHint ? View.VISIBLE : View.GONE);
 
-        mBtnWatcherToggle.setText("Watcher: " + formatWatcherButtonLabel(watcherMode));
+        mBtnWatcherToggle.setText("Auto-Switch: " + (autoSwitchOn ? "ON" : "OFF"));
         mBtnDebounce.setText(
                 String.format(
                         Locale.US, "Exit Debounce: %.1fs", mRuleStore.getDebounceMs() / 1000.0f));
@@ -278,50 +267,14 @@ public class MainActivity extends Activity {
         renderRules();
     }
 
-    private static String formatWatcherButtonLabel(String watcherMode) {
-        if (RuleStore.WATCHER_MODE_ACCESSIBILITY.equals(watcherMode)) {
-            return "Accessibility";
-        }
-        if (RuleStore.WATCHER_MODE_OFF.equals(watcherMode)) {
-            return "Off";
-        }
-        return "Usage Access";
-    }
-
-    private void showWatcherModeDialog() {
-        String[] options = {
-            "Usage Access (Recommended - No Accessibility / No D-Pad conflicts)",
-            "Accessibility Service (Instant - May conflict with Shield D-Pad/remappers)",
-            "Off (Manual / Intents Only)"
-        };
-
-        new AlertDialog.Builder(this)
-                .setTitle("Foreground App Watcher Mode")
-                .setItems(
-                        options,
-                        new DialogInterface.OnClickListener() {
-                            @Override
-                            public void onClick(DialogInterface dialog, int which) {
-                                if (which == 0) {
-                                    selectUsageStatsWatcher();
-                                } else if (which == 1) {
-                                    selectAccessibilityWatcher();
-                                } else {
-                                    selectOffWatcher();
-                                }
-                            }
-                        })
-                .setNegativeButton("Cancel", null)
-                .show();
-    }
-
-    private void selectUsageStatsWatcher() {
-        mRuleStore.setWatcherMode(RuleStore.WATCHER_MODE_USAGE_STATS);
-        boolean disabledA11y = DisplayWatcherService.requestDisableSelf();
+    private void toggleAutoSwitch() {
+        boolean nextEnabled = !mRuleStore.isWatcherEnabled();
+        mRuleStore.setWatcherMode(
+                nextEnabled ? RuleStore.WATCHER_MODE_USAGE_STATS : RuleStore.WATCHER_MODE_OFF);
         UsageWatcherService.syncState(this);
         refreshUi();
 
-        if (!DisplayModeHelper.hasUsageStatsPermission(this)) {
+        if (nextEnabled && !DisplayModeHelper.hasUsageStatsPermission(this)) {
             new AlertDialog.Builder(this)
                     .setTitle("Grant Usage Access")
                     .setMessage(
@@ -340,50 +293,6 @@ public class MainActivity extends Activity {
                                 }
                             })
                     .setNegativeButton("Later", null)
-                    .show();
-        } else if (disabledA11y) {
-            Toast.makeText(
-                            this,
-                            "Switched to Usage Access and disabled Accessibility service",
-                            Toast.LENGTH_SHORT)
-                    .show();
-        }
-    }
-
-    private void selectAccessibilityWatcher() {
-        mRuleStore.setWatcherMode(RuleStore.WATCHER_MODE_ACCESSIBILITY);
-        UsageWatcherService.syncState(this);
-        refreshUi();
-
-        if (!DisplayModeHelper.isAccessibilityServiceEnabled(this)) {
-            new AlertDialog.Builder(this)
-                    .setTitle("Enable Accessibility Service")
-                    .setMessage(
-                            "Accessibility watcher is selected, but the Accessibility service is"
-                                + " currently disabled. Open Accessibility settings to enable it?")
-                    .setPositiveButton(
-                            "Accessibility Settings",
-                            new DialogInterface.OnClickListener() {
-                                @Override
-                                public void onClick(DialogInterface dialog, int which) {
-                                    openAccessibilitySettings();
-                                }
-                            })
-                    .setNegativeButton("Later", null)
-                    .show();
-        }
-    }
-
-    private void selectOffWatcher() {
-        mRuleStore.setWatcherMode(RuleStore.WATCHER_MODE_OFF);
-        UsageWatcherService.syncState(this);
-        boolean disabledA11y = DisplayWatcherService.requestDisableSelf();
-        refreshUi();
-        if (disabledA11y) {
-            Toast.makeText(
-                            this,
-                            "Auto-switch off and Accessibility service disabled",
-                            Toast.LENGTH_SHORT)
                     .show();
         }
     }
@@ -667,15 +576,12 @@ public class MainActivity extends Activity {
         boolean canOverlay =
                 Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(this);
         boolean hasUsage = DisplayModeHelper.hasUsageStatsPermission(this);
-        boolean accessibilityReady = DisplayModeHelper.isAccessibilityServiceEnabled(this);
 
         String message =
                 "1. Display over other apps: "
                         + (canOverlay ? "GRANTED" : "MISSING")
-                        + "\n2. Usage Access (No Accessibility): "
+                        + "\n2. Usage Access: "
                         + (hasUsage ? "GRANTED" : "MISSING")
-                        + "\n3. Accessibility Service (Optional): "
-                        + (accessibilityReady ? "ENABLED" : "DISABLED")
                         + "\n\nADB Commands:\n"
                         + "adb shell appops set "
                         + getPackageName()
@@ -703,14 +609,7 @@ public class MainActivity extends Activity {
                                 openOverlaySettings();
                             }
                         })
-                .setNegativeButton(
-                        "Accessibility Settings",
-                        new DialogInterface.OnClickListener() {
-                            @Override
-                            public void onClick(DialogInterface dialog, int which) {
-                                openAccessibilitySettings();
-                            }
-                        })
+                .setNegativeButton("Close", null)
                 .show();
     }
 
@@ -754,18 +653,6 @@ public class MainActivity extends Activity {
                                 Toast.LENGTH_LONG)
                         .show();
             }
-        }
-    }
-
-    private void openAccessibilitySettings() {
-        try {
-            startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
-        } catch (Exception e) {
-            Toast.makeText(
-                            this,
-                            "Accessibility settings unavailable; use Usage Access mode instead.",
-                            Toast.LENGTH_LONG)
-                    .show();
         }
     }
 

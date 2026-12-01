@@ -1,6 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Shield Display Switcher</string>
-    <string name="accessibility_service_label">Shield Display Switcher App Watcher</string>
-    <string name="accessibility_service_description">Detects foreground apps on Android TV to automatically switch display resolution and refresh rate.</string>
 </resources>

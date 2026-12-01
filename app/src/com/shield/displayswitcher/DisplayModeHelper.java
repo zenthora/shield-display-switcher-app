@@ -1,10 +1,8 @@
 package com.shield.displayswitcher;
 
 import android.app.AppOpsManager;
-import android.content.ComponentName;
 import android.content.Context;
 import android.os.Build;
-import android.provider.Settings;
 import android.view.Display;
 import android.view.WindowManager;
 
@@ -174,37 +172,6 @@ public final class DisplayModeHelper {
                 mode.getPhysicalHeight(),
                 mode.getRefreshRate(),
                 mode.getModeId());
-    }
-
-    /** Checks whether {@link DisplayWatcherService} is enabled in secure Accessibility settings. */
-    public static boolean isAccessibilityServiceEnabled(Context context) {
-        if (DisplayWatcherService.isRunning()) {
-            return true;
-        }
-        int enabled =
-                Settings.Secure.getInt(
-                        context.getContentResolver(), Settings.Secure.ACCESSIBILITY_ENABLED, 0);
-        if (enabled != 1) {
-            return false;
-        }
-        String raw =
-                Settings.Secure.getString(
-                        context.getContentResolver(),
-                        Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
-        if (raw == null || raw.isEmpty()) {
-            return false;
-        }
-        ComponentName expected = new ComponentName(context, DisplayWatcherService.class);
-        String flat = expected.flattenToString();
-        String shortFlat = expected.flattenToShortString();
-        String[] parts = raw.split(":");
-        for (String part : parts) {
-            String trimmed = part.trim();
-            if (trimmed.equalsIgnoreCase(flat) || trimmed.equalsIgnoreCase(shortFlat)) {
-                return true;
-            }
-        }
-        return false;
     }
 
     /** Checks whether {@code PACKAGE_USAGE_STATS} ({@code GET_USAGE_STATS}) is granted. */

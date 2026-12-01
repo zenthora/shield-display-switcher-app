@@ -8,8 +8,7 @@ import android.os.Looper;
 import android.util.Log;
 
 /**
- * Shared foreground-package rule matcher and Exit-Task Debounce Guard used by both {@link
- * UsageWatcherService} and {@link DisplayWatcherService}.
+ * Foreground-package rule matcher and Exit-Task Debounce Guard used by {@link UsageWatcherService}.
  */
 public class ForegroundRuleController {
     private static final String TAG = "DisplaySwitcher";

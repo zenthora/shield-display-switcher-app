@@ -99,11 +99,12 @@ else
 fi
 
 # 5. Sign APK into build/ShieldDisplaySwitcher.apk
-KEYSTORE="${KEYSTORE:-$BUILD_DIR/debug.keystore}"
+KEYSTORE="${KEYSTORE:-$HOME/.android/debug.keystore}"
 KEYSTORE_PASS="${KEYSTORE_PASS:-android}"
 KEY_ALIAS="${KEY_ALIAS:-androiddebugkey}"
 
 if [ ! -f "$KEYSTORE" ]; then
+    mkdir -p "$(dirname "$KEYSTORE")"
     keytool -genkeypair -v \
         -keystore "$KEYSTORE" \
         -storepass "$KEYSTORE_PASS" \

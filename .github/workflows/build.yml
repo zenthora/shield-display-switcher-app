@@ -35,8 +35,7 @@ jobs:
           xmllint --noout app/AndroidManifest.xml \
             app/res/values/*.xml \
             app/res/drawable/*.xml \
-            app/res/layout/*.xml \
-            app/res/xml/*.xml
+            app/res/layout/*.xml
 
       - name: Ensure Android SDK platform & build-tools
         run: |

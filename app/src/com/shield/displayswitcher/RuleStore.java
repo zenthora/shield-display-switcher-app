@@ -27,7 +27,6 @@ public class RuleStore {
     private static final String KEY_SHOW_TOASTS = "show_toasts";
 
     public static final String WATCHER_MODE_USAGE_STATS = "usage_stats";
-    public static final String WATCHER_MODE_ACCESSIBILITY = "accessibility";
     public static final String WATCHER_MODE_OFF = "off";
 
     public static final long DEFAULT_DEBOUNCE_MS = 3000L;
@@ -53,29 +52,23 @@ public class RuleStore {
                         .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
     }
 
-    /**
-     * Returns the active watcher backend ({@code usage_stats}, {@code accessibility}, or {@code
-     * off}).
-     */
+    /** Returns the active watcher mode ({@code usage_stats} or {@code off}). */
     public String getWatcherMode() {
         String mode = mPrefs.getString(KEY_WATCHER_MODE, null);
-        if (WATCHER_MODE_USAGE_STATS.equals(mode)
-                || WATCHER_MODE_ACCESSIBILITY.equals(mode)
-                || WATCHER_MODE_OFF.equals(mode)) {
-            return mode;
+        if (WATCHER_MODE_OFF.equals(mode)) {
+            return WATCHER_MODE_OFF;
+        }
+        if (WATCHER_MODE_USAGE_STATS.equals(mode) || "accessibility".equals(mode)) {
+            return WATCHER_MODE_USAGE_STATS;
         }
         boolean legacyEnabled = mPrefs.getBoolean(KEY_WATCHER_ENABLED, true);
         return legacyEnabled ? WATCHER_MODE_USAGE_STATS : WATCHER_MODE_OFF;
     }
 
-    /** Persists the selected watcher backend mode and mirrors the legacy boolean flag. */
+    /** Persists the selected watcher mode and mirrors the legacy boolean flag. */
     public void setWatcherMode(String mode) {
-        String normalized;
-        if (WATCHER_MODE_ACCESSIBILITY.equals(mode) || WATCHER_MODE_OFF.equals(mode)) {
-            normalized = mode;
-        } else {
-            normalized = WATCHER_MODE_USAGE_STATS;
-        }
+        String normalized =
+                WATCHER_MODE_OFF.equals(mode) ? WATCHER_MODE_OFF : WATCHER_MODE_USAGE_STATS;
         mPrefs.edit()
                 .putString(KEY_WATCHER_MODE, normalized)
                 .putBoolean(KEY_WATCHER_ENABLED, !WATCHER_MODE_OFF.equals(normalized))
