@@ -2,20 +2,24 @@
 
 Standalone, open-source per-app **display mode and refresh rate switcher** for **NVIDIA Shield TV** and **Android TV** — built as a zero-Tasker, no-root replacement for the delisted *Refresh Rate* (`mobi.bytearray.refreshrate`) utility.
 
-> **Status (`v0.1.0` — M1 & M2 Implemented)**: Includes the built-in `AccessibilityService` foreground app watcher, configurable Exit-Task Debounce Guard, D-pad Android TV UI with live mode browser + 10-second auto-revert safety dialog, and full backwards compatibility with the `com.shield.MODE_*` broadcast API. See [docs/ROADMAP.md](docs/ROADMAP.md) for M3 distribution items.
+> **Status (`v0.2.0` — M1 & M2 Implemented)**: Defaults to a **non-Accessibility `UsageStatsManager` watcher** so users can leave Android Accessibility completely off (avoiding NVIDIA Shield TV Accessibility / D-pad conflicts) while choosing exactly which apps trigger mode switches. Still includes optional instant `AccessibilityService` mode, configurable Exit-Task Debounce Guard, D-pad Android TV UI with 10-second auto-revert safety dialog, and the `com.shield.MODE_*` broadcast API. See [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ---
 
 ## Features
 
-- **Zero-Tasker Per-App Switching (`M1`)**: `DisplayWatcherService` (`AccessibilityService`) watches `TYPE_WINDOW_STATE_CHANGED` transitions and applies your per-app rule automatically, ignoring transient system/IME/permission overlays.
-- **Configurable Exit-Task Debounce Guard**: Waits (`0s` / `1.5s` / `3.0s` / `5.0s`, default `3.0s`) before restoring the default HDMI mode when leaving a watched app so transient focus dips do not cause HDMI resync flicker.
-- **D-Pad Android TV UI (`M2`)**:
+- **No-Accessibility App Watcher (Default — `UsageWatcherService`)**: Uses `UsageStatsManager` (`GET_USAGE_STATS`) to detect when your chosen apps enter/exit the foreground — **no Android Accessibility service required**, avoiding Shield TV D-pad / button-mapper conflicts.
+- **3 Selectable Watcher Modes**:
+  1. **Usage Access** *(Recommended default)* — Non-Accessibility polling (`1s`), starts cleanly on boot when permitted.
+  2. **Accessibility Service** *(Optional)* — Instant `TYPE_WINDOW_STATE_CHANGED` detection (`DisplayWatcherService`); can be toggled off right inside the UI (`disableSelf()`).
+  3. **Off** — Manual toggles and `com.shield.MODE_*` intents only.
+- **Per-App Selection & Configurable Exit-Task Debounce Guard**: Only apps you explicitly add in **+ Add App Rule** switch display modes; leaving a matched app waits (`0s` / `1.5s` / `3.0s` / `5.0s`, default `3.0s`) before restoring the default HDMI mode, ignoring transient system/IME/permission overlays.
+- **D-Pad Android TV UI**:
   - Live active HDMI mode & permission status dashboard.
   - **Supported Modes Browser** querying `display.getSupportedModes()` with a **10-second auto-revert safety dialog** when testing modes.
   - **Installed App Picker** pinning popular streaming & media apps (Artemis, Moonlight, GeForce NOW, Steam Link, RetroArch, Kodi, Plex, Jellyfin, SmartTube).
-  - **Permissions & Setup** screen with direct shortcuts to Overlay and Accessibility settings plus ADB fallback commands.
-- **Power-User Intent API Preserved**: Still exposes `com.shield.MODE_120HZ`, `MODE_SET`, `MODE_TOGGLE`, `MODE_RESET`, and `MODE_LIST` on `com.shield.displayswitcher/.DisplayModeReceiver`.
+  - **Permissions & Setup** screen with direct shortcuts to Usage Access, Overlay, and Accessibility settings plus ADB fallback commands.
+- **Power-User Intent API Preserved**: Exposes `com.shield.MODE_120HZ`, `MODE_SET`, `MODE_TOGGLE`, `MODE_RESET`, and `MODE_LIST` on `com.shield.displayswitcher/.DisplayModeReceiver`.
 
 ---
 
@@ -37,10 +41,10 @@ No Gradle or AndroidX dependencies are required — only standard Android SDK bu
 ./app/build.sh
 ```
 
-Deploy to your Shield TV over ADB (optionally enabling the Accessibility watcher service in one command):
+Deploy to your Shield TV over ADB (grants `SYSTEM_ALERT_WINDOW` and `GET_USAGE_STATS` automatically; add `--disable-accessibility` to strip `DisplayWatcherService` or `--enable-accessibility` to opt in):
 
 ```bash
-./scripts/deploy_to_shield.sh --install-apk --enable-accessibility <SHIELD_IP>:5555
+./scripts/deploy_to_shield.sh --install-apk [--disable-accessibility] <SHIELD_IP>:5555
 ```
 
 Or manually via `adb`:
@@ -48,9 +52,10 @@ Or manually via `adb`:
 ```bash
 adb -s <SHIELD_IP>:5555 install -r app/build/ShieldDisplaySwitcher.apk
 adb -s <SHIELD_IP>:5555 shell appops set com.shield.displayswitcher SYSTEM_ALERT_WINDOW allow
+adb -s <SHIELD_IP>:5555 shell appops set com.shield.displayswitcher GET_USAGE_STATS allow
 ```
 
-Then open **Shield Display Switcher** on your Shield TV to grant any remaining permissions (or use `--enable-accessibility` above) and bind your apps to target display modes.
+Then open **Shield Display Switcher** on your Shield TV to pick your watcher mode (`Usage Access` / `Accessibility` / `Off`) and bind specific apps to target display modes.
 
 ---
 

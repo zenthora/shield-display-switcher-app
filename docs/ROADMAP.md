@@ -15,13 +15,16 @@ This document tracks the milestones to evolve the headless `DisplayModeOverlay` 
 
 ## Milestones
 
-### M1 — Built-In Foreground App Watcher (Zero Tasker) — **Implemented (`v0.1.0`)**
+### M1 — Built-In Foreground App Watcher (Zero Tasker) — **Implemented (`v0.1.0` / `v0.2.0`)**
 
-- `DisplayWatcherService extends AccessibilityService` (`TYPE_WINDOW_STATE_CHANGED`, `canRetrieveWindowContent="false"`).
+- **Dual watcher backends (`ForegroundRuleController`)**:
+  - **Usage Access watcher (`UsageWatcherService`, default in `v0.2.0`)**: Uses `UsageStatsManager.queryEvents` (`PACKAGE_USAGE_STATS`) so users can keep Android Accessibility completely off and avoid Shield TV D-pad / remapper conflicts, with `WatcherBootReceiver` resuming cleanly after reboot when permitted.
+  - **Accessibility watcher (`DisplayWatcherService`, optional)**: `AccessibilityService` (`TYPE_WINDOW_STATE_CHANGED`, `canRetrieveWindowContent="false"`) with one-click `disableSelf()` support from the TV UI.
+  - **Off mode**: Manual toggles and broadcast intents only.
 - Transient overlay ignore list (`com.android.systemui`, `android`, IMEs, permission controller, `com.shield.displayswitcher`, `com.shield.displayhelper`).
 - Configurable Exit-Task Debounce Guard (`RuleStore`, default `3000ms`, cycling `0s` / `1.5s` / `3.0s` / `5.0s`).
 - `SharedPreferences`-backed `RuleStore` + `DisplayModeRule` resolving `width`x`height`@`fps` first with `modeId` fallback so rules survive EDID mode-ID renumbering.
-- Safe boot behavior (never auto-applies an override on boot).
+- Safe boot behavior (never auto-applies an HDMI override on boot).
 
 ### M2 — D-Pad / Leanback Android TV UI — **Implemented (`v0.1.0`)**
 
