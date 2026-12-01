@@ -22,8 +22,13 @@ public class RuleStore {
     private static final String PREFS_NAME = "display_switcher_prefs";
     private static final String KEY_RULES_JSON = "rules_json";
     private static final String KEY_WATCHER_ENABLED = "watcher_enabled";
+    private static final String KEY_WATCHER_MODE = "watcher_mode";
     private static final String KEY_DEBOUNCE_MS = "debounce_ms";
     private static final String KEY_SHOW_TOASTS = "show_toasts";
+
+    public static final String WATCHER_MODE_USAGE_STATS = "usage_stats";
+    public static final String WATCHER_MODE_ACCESSIBILITY = "accessibility";
+    public static final String WATCHER_MODE_OFF = "off";
 
     public static final long DEFAULT_DEBOUNCE_MS = 3000L;
 
@@ -48,12 +53,37 @@ public class RuleStore {
                         .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
     }
 
-    public boolean isWatcherEnabled() {
-        return mPrefs.getBoolean(KEY_WATCHER_ENABLED, true);
+    /**
+     * Returns the active watcher backend ({@code usage_stats}, {@code accessibility}, or {@code
+     * off}).
+     */
+    public String getWatcherMode() {
+        String mode = mPrefs.getString(KEY_WATCHER_MODE, null);
+        if (WATCHER_MODE_USAGE_STATS.equals(mode)
+                || WATCHER_MODE_ACCESSIBILITY.equals(mode)
+                || WATCHER_MODE_OFF.equals(mode)) {
+            return mode;
+        }
+        boolean legacyEnabled = mPrefs.getBoolean(KEY_WATCHER_ENABLED, true);
+        return legacyEnabled ? WATCHER_MODE_USAGE_STATS : WATCHER_MODE_OFF;
     }
 
-    public void setWatcherEnabled(boolean enabled) {
-        mPrefs.edit().putBoolean(KEY_WATCHER_ENABLED, enabled).apply();
+    /** Persists the selected watcher backend mode and mirrors the legacy boolean flag. */
+    public void setWatcherMode(String mode) {
+        String normalized;
+        if (WATCHER_MODE_ACCESSIBILITY.equals(mode) || WATCHER_MODE_OFF.equals(mode)) {
+            normalized = mode;
+        } else {
+            normalized = WATCHER_MODE_USAGE_STATS;
+        }
+        mPrefs.edit()
+                .putString(KEY_WATCHER_MODE, normalized)
+                .putBoolean(KEY_WATCHER_ENABLED, !WATCHER_MODE_OFF.equals(normalized))
+                .apply();
+    }
+
+    public boolean isWatcherEnabled() {
+        return !WATCHER_MODE_OFF.equals(getWatcherMode());
     }
 
     public long getDebounceMs() {

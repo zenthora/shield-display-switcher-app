@@ -1,7 +1,9 @@
 package com.shield.displayswitcher;
 
+import android.app.AppOpsManager;
 import android.content.ComponentName;
 import android.content.Context;
+import android.os.Build;
 import android.provider.Settings;
 import android.view.Display;
 import android.view.WindowManager;
@@ -203,5 +205,29 @@ public final class DisplayModeHelper {
             }
         }
         return false;
+    }
+
+    /** Checks whether {@code PACKAGE_USAGE_STATS} ({@code GET_USAGE_STATS}) is granted. */
+    @SuppressWarnings("deprecation")
+    public static boolean hasUsageStatsPermission(Context context) {
+        AppOpsManager appOps = (AppOpsManager) context.getSystemService(Context.APP_OPS_SERVICE);
+        if (appOps == null) {
+            return false;
+        }
+        int mode;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            mode =
+                    appOps.unsafeCheckOpNoThrow(
+                            AppOpsManager.OPSTR_GET_USAGE_STATS,
+                            android.os.Process.myUid(),
+                            context.getPackageName());
+        } else {
+            mode =
+                    appOps.checkOpNoThrow(
+                            AppOpsManager.OPSTR_GET_USAGE_STATS,
+                            android.os.Process.myUid(),
+                            context.getPackageName());
+        }
+        return mode == AppOpsManager.MODE_ALLOWED;
     }
 }

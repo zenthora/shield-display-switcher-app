@@ -3,33 +3,46 @@ package com.shield.displayswitcher;
 import android.accessibilityservice.AccessibilityService;
 import android.content.Intent;
 import android.os.Build;
-import android.os.Handler;
-import android.os.Looper;
 import android.util.Log;
 import android.view.accessibility.AccessibilityEvent;
 
 /**
- * Watches foreground app transitions via {@link AccessibilityService} and applies or debounces
- * per-app display mode overrides configured in {@link RuleStore}.
+ * Optional Accessibility-based foreground watcher. Kept disabled by default in favor of {@link
+ * UsageWatcherService} so users can avoid Android TV Accessibility / D-pad conflicts.
  */
 public class DisplayWatcherService extends AccessibilityService {
     private static final String TAG = "DisplaySwitcher";
     private static volatile boolean sRunning = false;
+    private static volatile DisplayWatcherService sInstance = null;
 
     private RuleStore mRuleStore;
-    private final Handler mHandler = new Handler(Looper.getMainLooper());
-    private Runnable mPendingRestore;
-    private String mLastObservedPackage = "";
-    private String mActiveWatchedPackage = null;
+    private ForegroundRuleController mController;
 
     public static boolean isRunning() {
         return sRunning;
+    }
+
+    /** Disables this AccessibilityService programmatically on Android 7.0+ if currently bound. */
+    public static boolean requestDisableSelf() {
+        DisplayWatcherService instance = sInstance;
+        if (instance != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            try {
+                instance.disableSelf();
+                Log.i(TAG, "DisplayWatcherService disableSelf() requested");
+                return true;
+            } catch (Exception e) {
+                Log.w(TAG, "Failed to call disableSelf()", e);
+            }
+        }
+        return false;
     }
 
     @Override
     protected void onServiceConnected() {
         super.onServiceConnected();
         mRuleStore = new RuleStore(this);
+        mController = new ForegroundRuleController(this, mRuleStore);
+        sInstance = this;
         sRunning = true;
         Log.i(TAG, "DisplayWatcherService connected");
         notifyStateChanged();
@@ -43,9 +56,11 @@ public class DisplayWatcherService extends AccessibilityService {
         if (mRuleStore == null) {
             mRuleStore = new RuleStore(this);
         }
-        if (!mRuleStore.isWatcherEnabled()) {
-            cancelPendingRestore();
-            mActiveWatchedPackage = null;
+        if (mController == null) {
+            mController = new ForegroundRuleController(this, mRuleStore);
+        }
+        if (!RuleStore.WATCHER_MODE_ACCESSIBILITY.equals(mRuleStore.getWatcherMode())) {
+            mController.clearState();
             return;
         }
 
@@ -53,92 +68,7 @@ public class DisplayWatcherService extends AccessibilityService {
         if (pkgSeq == null) {
             return;
         }
-        String pkg = pkgSeq.toString();
-        if (mRuleStore.isIgnoredPackage(pkg)) {
-            return;
-        }
-
-        mLastObservedPackage = pkg;
-        DisplayModeRule rule = mRuleStore.getEnabledRule(pkg);
-
-        if (rule != null) {
-            cancelPendingRestore();
-            if (!pkg.equals(mActiveWatchedPackage)) {
-                mActiveWatchedPackage = pkg;
-                Log.i(TAG, "Matched foreground app " + pkg + " -> " + rule.describeMode());
-                dispatchApplyRule(rule);
-            }
-        } else if (mActiveWatchedPackage != null) {
-            scheduleRestore();
-        }
-    }
-
-    private void scheduleRestore() {
-        cancelPendingRestore();
-        long debounceMs = mRuleStore.getDebounceMs();
-        mPendingRestore =
-                new Runnable() {
-                    @Override
-                    public void run() {
-                        mPendingRestore = null;
-                        if (mRuleStore.isWatcherEnabled()
-                                && mRuleStore.getEnabledRule(mLastObservedPackage) != null) {
-                            Log.d(
-                                    TAG,
-                                    "Debounce guard aborted restore; foreground returned to "
-                                            + mLastObservedPackage);
-                            return;
-                        }
-                        if (mActiveWatchedPackage != null) {
-                            Log.i(
-                                    TAG,
-                                    "Debounce expired after leaving "
-                                            + mActiveWatchedPackage
-                                            + "; restoring default display mode");
-                            mActiveWatchedPackage = null;
-                            dispatchReset();
-                        }
-                    }
-                };
-        mHandler.postDelayed(mPendingRestore, debounceMs);
-    }
-
-    private void cancelPendingRestore() {
-        if (mPendingRestore != null) {
-            mHandler.removeCallbacks(mPendingRestore);
-            mPendingRestore = null;
-        }
-    }
-
-    private void dispatchApplyRule(DisplayModeRule rule) {
-        Intent serviceIntent = new Intent(this, DisplayModeService.class);
-        serviceIntent.setAction(DisplayModeService.ACTION_MODE_SET);
-        serviceIntent.putExtra(DisplayModeService.EXTRA_WIDTH, rule.width);
-        serviceIntent.putExtra(DisplayModeService.EXTRA_HEIGHT, rule.height);
-        serviceIntent.putExtra(DisplayModeService.EXTRA_FPS, rule.fps);
-        serviceIntent.putExtra(DisplayModeService.EXTRA_MODE_ID, rule.modeId);
-        serviceIntent.putExtra(DisplayModeService.EXTRA_SOURCE_PACKAGE, rule.packageName);
-        serviceIntent.putExtra(DisplayModeService.EXTRA_SILENT, !mRuleStore.isShowToasts());
-        startModeService(serviceIntent);
-    }
-
-    private void dispatchReset() {
-        Intent serviceIntent = new Intent(this, DisplayModeService.class);
-        serviceIntent.setAction(DisplayModeService.ACTION_MODE_RESET);
-        serviceIntent.putExtra(DisplayModeService.EXTRA_SILENT, !mRuleStore.isShowToasts());
-        startModeService(serviceIntent);
-    }
-
-    private void startModeService(Intent serviceIntent) {
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                startForegroundService(serviceIntent);
-            } else {
-                startService(serviceIntent);
-            }
-        } catch (Exception e) {
-            Log.e(TAG, "DisplayWatcherService failed to start DisplayModeService", e);
-        }
+        mController.onForegroundPackage(pkgSeq.toString());
     }
 
     private void notifyStateChanged() {
@@ -149,14 +79,18 @@ public class DisplayWatcherService extends AccessibilityService {
 
     @Override
     public void onInterrupt() {
-        cancelPendingRestore();
+        if (mController != null) {
+            mController.clearState();
+        }
     }
 
     @Override
     public void onDestroy() {
-        cancelPendingRestore();
+        if (mController != null) {
+            mController.clearState();
+        }
+        sInstance = null;
         sRunning = false;
-        mActiveWatchedPackage = null;
         notifyStateChanged();
         super.onDestroy();
     }

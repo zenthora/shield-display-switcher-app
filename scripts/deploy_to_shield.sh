@@ -6,18 +6,21 @@ PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 INSTALL_APK=false
 ENABLE_ACCESSIBILITY=false
+DISABLE_ACCESSIBILITY=false
 APK_PATH=""
 DEVICE_ARG=""
 PKG="com.shield.displayswitcher"
 ACCESSIBILITY_COMPONENT="$PKG/$PKG.DisplayWatcherService"
+ACCESSIBILITY_SHORT="$PKG/.DisplayWatcherService"
 
 usage() {
     cat <<EOF
-Usage: $(basename "$0") [--install-apk] [--enable-accessibility] [--apk PATH] <host:port|serial>
-  --install-apk           Install ShieldDisplaySwitcher.apk via adb install -r
-  --enable-accessibility  Enable DisplayWatcherService in enabled_accessibility_services
-  --apk PATH              Use a specific APK file (default: app/build/ShieldDisplaySwitcher.apk)
-  host:port               Target ADB device (or set SHIELD_DEVICE env var)
+Usage: $(basename "$0") [--install-apk] [--enable-accessibility | --disable-accessibility] [--apk PATH] <host:port|serial>
+  --install-apk            Install ShieldDisplaySwitcher.apk via adb install -r
+  --enable-accessibility   Enable DisplayWatcherService in enabled_accessibility_services
+  --disable-accessibility  Remove DisplayWatcherService from enabled_accessibility_services
+  --apk PATH               Use a specific APK file (default: app/build/ShieldDisplaySwitcher.apk)
+  host:port                Target ADB device (or set SHIELD_DEVICE env var)
 EOF
 }
 
@@ -29,6 +32,10 @@ while [ "$#" -gt 0 ]; do
             ;;
         --enable-accessibility)
             ENABLE_ACCESSIBILITY=true
+            shift
+            ;;
+        --disable-accessibility)
+            DISABLE_ACCESSIBILITY=true
             shift
             ;;
         --apk)
@@ -59,6 +66,11 @@ while [ "$#" -gt 0 ]; do
             ;;
     esac
 done
+
+if [ "$ENABLE_ACCESSIBILITY" = true ] && [ "$DISABLE_ACCESSIBILITY" = true ]; then
+    echo "Error: Choose either --enable-accessibility or --disable-accessibility, not both." >&2
+    exit 1
+fi
 
 DEVICE="${DEVICE_ARG:-${SHIELD_DEVICE:-}}"
 if [ -z "$DEVICE" ]; then
@@ -119,21 +131,44 @@ if [ "$INSTALL_APK" = true ]; then
 fi
 
 if adb -s "$DEVICE" shell pm list packages "$PKG" | tr -d '\r' | grep -qx "package:${PKG//./\\.}"; then
-    echo "=== Granting SYSTEM_ALERT_WINDOW permission to $PKG ==="
+    echo "=== Granting SYSTEM_ALERT_WINDOW and GET_USAGE_STATS to $PKG ==="
     adb -s "$DEVICE" shell appops set "$PKG" SYSTEM_ALERT_WINDOW allow
+    adb -s "$DEVICE" shell appops set "$PKG" GET_USAGE_STATS allow
 
     if [ "$ENABLE_ACCESSIBILITY" = true ]; then
         echo "=== Enabling Accessibility watcher service ($ACCESSIBILITY_COMPONENT) ==="
         EXISTING_SERVICES="$(adb -s "$DEVICE" shell settings get secure enabled_accessibility_services | tr -d '\r' || true)"
         if [ -z "$EXISTING_SERVICES" ] || [ "$EXISTING_SERVICES" = "null" ]; then
             NEW_SERVICES="$ACCESSIBILITY_COMPONENT"
-        elif echo "$EXISTING_SERVICES" | grep -qF "$ACCESSIBILITY_COMPONENT" || echo "$EXISTING_SERVICES" | grep -qF "$PKG/.DisplayWatcherService"; then
+        elif echo "$EXISTING_SERVICES" | grep -qF "$ACCESSIBILITY_COMPONENT" || echo "$EXISTING_SERVICES" | grep -qF "$ACCESSIBILITY_SHORT"; then
             NEW_SERVICES="$EXISTING_SERVICES"
         else
             NEW_SERVICES="$EXISTING_SERVICES:$ACCESSIBILITY_COMPONENT"
         fi
         adb -s "$DEVICE" shell settings put secure enabled_accessibility_services "$NEW_SERVICES"
         adb -s "$DEVICE" shell settings put secure accessibility_enabled 1
+    elif [ "$DISABLE_ACCESSIBILITY" = true ]; then
+        echo "=== Removing DisplayWatcherService from enabled_accessibility_services ==="
+        EXISTING_SERVICES="$(adb -s "$DEVICE" shell settings get secure enabled_accessibility_services | tr -d '\r' || true)"
+        if [ -n "$EXISTING_SERVICES" ] && [ "$EXISTING_SERVICES" != "null" ]; then
+            FILTERED_SERVICES=""
+            IFS=':' read -r -a SERVICE_LIST <<<"$EXISTING_SERVICES"
+            for svc in "${SERVICE_LIST[@]}"; do
+                if [ -z "$svc" ] || [ "$svc" = "$ACCESSIBILITY_COMPONENT" ] || [ "$svc" = "$ACCESSIBILITY_SHORT" ]; then
+                    continue
+                fi
+                if [ -z "$FILTERED_SERVICES" ]; then
+                    FILTERED_SERVICES="$svc"
+                else
+                    FILTERED_SERVICES="$FILTERED_SERVICES:$svc"
+                fi
+            done
+            if [ -n "$FILTERED_SERVICES" ]; then
+                adb -s "$DEVICE" shell settings put secure enabled_accessibility_services "$FILTERED_SERVICES"
+            else
+                adb -s "$DEVICE" shell settings delete secure enabled_accessibility_services
+            fi
+        fi
     fi
 else
     echo "Note: $PKG is not installed yet. Re-run with --install-apk or sideload /storage/emulated/0/Download/ShieldDisplaySwitcher.apk."

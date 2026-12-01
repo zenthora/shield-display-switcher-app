@@ -144,7 +144,7 @@
                 android:background="@drawable/tv_button_bg"
                 android:focusable="true"
                 android:focusableInTouchMode="false"
-                android:text="Auto-Switch Watcher: ON"
+                android:text="Watcher: Usage Access"
                 android:textAllCaps="false"
                 android:textColor="#E8F1F8"
                 android:textSize="14sp" />
