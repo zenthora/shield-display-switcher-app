@@ -25,6 +25,8 @@ public class RuleStore {
     private static final String KEY_WATCHER_MODE = "watcher_mode";
     private static final String KEY_DEBOUNCE_MS = "debounce_ms";
     private static final String KEY_SHOW_TOASTS = "show_toasts";
+    private static final String KEY_BOOT_SCALING_FIX = "boot_scaling_fix";
+    private static final String KEY_LAST_BOOT_FIX_COUNT = "last_boot_fix_count";
 
     public static final String WATCHER_MODE_USAGE_STATS = "usage_stats";
     public static final String WATCHER_MODE_OFF = "off";
@@ -93,6 +95,22 @@ public class RuleStore {
 
     public void setShowToasts(boolean showToasts) {
         mPrefs.edit().putBoolean(KEY_SHOW_TOASTS, showToasts).apply();
+    }
+
+    public boolean isBootScalingFixEnabled() {
+        return mPrefs.getBoolean(KEY_BOOT_SCALING_FIX, false);
+    }
+
+    public void setBootScalingFixEnabled(boolean enabled) {
+        mPrefs.edit().putBoolean(KEY_BOOT_SCALING_FIX, enabled).apply();
+    }
+
+    public int getLastBootFixCount() {
+        return mPrefs.getInt(KEY_LAST_BOOT_FIX_COUNT, -1);
+    }
+
+    public void setLastBootFixCount(int bootCount) {
+        mPrefs.edit().putInt(KEY_LAST_BOOT_FIX_COUNT, bootCount).apply();
     }
 
     /** Returns true for transient system/IME/self packages that should not reset active rules. */

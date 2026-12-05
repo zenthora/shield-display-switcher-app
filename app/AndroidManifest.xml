@@ -57,6 +57,7 @@
                 <action android:name="com.shield.MODE_SET" />
                 <action android:name="com.shield.MODE_TOGGLE" />
                 <action android:name="com.shield.MODE_LIST" />
+                <action android:name="com.shield.MODE_FIX_SCALING" />
                 <action android:name="com.shield.displayswitcher.CONFIRM_MODE" />
             </intent-filter>
         </service>
@@ -76,6 +77,7 @@
                 <action android:name="com.shield.MODE_SET" />
                 <action android:name="com.shield.MODE_TOGGLE" />
                 <action android:name="com.shield.MODE_LIST" />
+                <action android:name="com.shield.MODE_FIX_SCALING" />
             </intent-filter>
         </receiver>
 

@@ -10,6 +10,7 @@ import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.graphics.Color;
+import android.hardware.display.DisplayManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -56,15 +57,18 @@ public class MainActivity extends Activity {
                                     "com.teamsmart.videomanager.tv")));
 
     private RuleStore mRuleStore;
+    private DisplayManager mDisplayManager;
     private TextView mTvActiveMode;
     private TextView mTvOverlayState;
     private TextView mTvPermissionsStatus;
     private TextView mTvDevOptionsHint;
     private TextView mTvRulesEmpty;
     private Button mBtnToggle120Hz;
+    private Button mBtnFixScalingBanner;
     private Button mBtnWatcherToggle;
     private Button mBtnDebounce;
     private Button mBtnToastsToggle;
+    private Button mBtnBootFixToggle;
     private LinearLayout mRulesContainer;
     private CountDownTimer mSafetyTimer;
     private AlertDialog mSafetyDialog;
@@ -88,6 +92,22 @@ public class MainActivity extends Activity {
                 }
             };
 
+    private final DisplayManager.DisplayListener mDisplayListener =
+            new DisplayManager.DisplayListener() {
+                @Override
+                public void onDisplayAdded(int displayId) {}
+
+                @Override
+                public void onDisplayRemoved(int displayId) {}
+
+                @Override
+                public void onDisplayChanged(int displayId) {
+                    if (displayId == Display.DEFAULT_DISPLAY) {
+                        refreshUi();
+                    }
+                }
+            };
+
     private static final class AppEntry {
         final String packageName;
         final String label;
@@ -105,6 +125,7 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
         mRuleStore = new RuleStore(this);
+        mDisplayManager = (DisplayManager) getSystemService(Context.DISPLAY_SERVICE);
 
         mTvActiveMode = findViewById(R.id.tv_active_mode);
         mTvOverlayState = findViewById(R.id.tv_overlay_state);
@@ -112,14 +133,27 @@ public class MainActivity extends Activity {
         mTvDevOptionsHint = findViewById(R.id.tv_dev_options_hint);
         mTvRulesEmpty = findViewById(R.id.tv_rules_empty);
         mBtnToggle120Hz = findViewById(R.id.btn_toggle_120hz);
+        mBtnFixScalingBanner = findViewById(R.id.btn_fix_scaling_banner);
         mBtnWatcherToggle = findViewById(R.id.btn_watcher_toggle);
         mBtnDebounce = findViewById(R.id.btn_debounce);
         mBtnToastsToggle = findViewById(R.id.btn_toasts_toggle);
+        mBtnBootFixToggle = findViewById(R.id.btn_boot_fix_toggle);
         mRulesContainer = findViewById(R.id.rules_container);
 
+        Button btnFixScaling = findViewById(R.id.btn_fix_scaling);
         Button btnBrowseModes = findViewById(R.id.btn_browse_modes);
         Button btnPermissions = findViewById(R.id.btn_permissions);
         Button btnAddRule = findViewById(R.id.btn_add_rule);
+
+        View.OnClickListener scalingFixClickListener =
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        triggerScalingFix();
+                    }
+                };
+        mBtnFixScalingBanner.setOnClickListener(scalingFixClickListener);
+        btnFixScaling.setOnClickListener(scalingFixClickListener);
 
         mBtnToggle120Hz.setOnClickListener(
                 new View.OnClickListener() {
@@ -164,6 +198,13 @@ public class MainActivity extends Activity {
                         refreshUi();
                     }
                 });
+        mBtnBootFixToggle.setOnClickListener(
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        toggleBootScalingFix();
+                    }
+                });
         btnAddRule.setOnClickListener(
                 new View.OnClickListener() {
                     @Override
@@ -184,6 +225,9 @@ public class MainActivity extends Activity {
         } else {
             registerReceiver(mStateReceiver, filter);
         }
+        if (mDisplayManager != null) {
+            mDisplayManager.registerDisplayListener(mDisplayListener, mUiHandler);
+        }
         UsageWatcherService.syncState(this);
         refreshUi();
     }
@@ -192,6 +236,9 @@ public class MainActivity extends Activity {
     protected void onStop() {
         super.onStop();
         mUiHandler.removeCallbacks(mDelayedRefreshRunnable);
+        if (mDisplayManager != null) {
+            mDisplayManager.unregisterDisplayListener(mDisplayListener);
+        }
         try {
             unregisterReceiver(mStateReceiver);
         } catch (IllegalArgumentException ignored) {
@@ -258,13 +305,45 @@ public class MainActivity extends Activity {
                         || !DisplayModeHelper.hasHighRefreshMode(supported);
         mTvDevOptionsHint.setVisibility(showDevHint ? View.VISIBLE : View.GONE);
 
+        mBtnFixScalingBanner.setVisibility(
+                DisplayModeHelper.isBroken4kUiScaling(this) ? View.VISIBLE : View.GONE);
+
         mBtnWatcherToggle.setText("Auto-Switch: " + (autoSwitchOn ? "ON" : "OFF"));
         mBtnDebounce.setText(
                 String.format(
                         Locale.US, "Exit Debounce: %.1fs", mRuleStore.getDebounceMs() / 1000.0f));
         mBtnToastsToggle.setText("Switch Toasts: " + (mRuleStore.isShowToasts() ? "ON" : "OFF"));
+        mBtnBootFixToggle.setText(
+                "Boot Scale Fix: " + (mRuleStore.isBootScalingFixEnabled() ? "ON" : "OFF"));
 
         renderRules();
+    }
+
+    private void triggerScalingFix() {
+        Bundle extras = new Bundle();
+        extras.putBoolean(DisplayModeService.EXTRA_ONLY_IF_BROKEN, false);
+        extras.putBoolean(DisplayModeService.EXTRA_BOOT_FIX, false);
+        extras.putBoolean(DisplayModeService.EXTRA_SILENT, !mRuleStore.isShowToasts());
+        startModeService(DisplayModeService.ACTION_MODE_FIX_SCALING, extras);
+        mUiHandler.removeCallbacks(mDelayedRefreshRunnable);
+        mUiHandler.postDelayed(mDelayedRefreshRunnable, 2500L);
+    }
+
+    private void toggleBootScalingFix() {
+        boolean nextEnabled = !mRuleStore.isBootScalingFixEnabled();
+        mRuleStore.setBootScalingFixEnabled(nextEnabled);
+        if (nextEnabled) {
+            if (!DisplayModeHelper.isBroken4kUiScaling(this)) {
+                mRuleStore.setLastBootFixCount(DisplayModeHelper.getBootCount(this));
+            } else {
+                Toast.makeText(
+                                this,
+                                "Boot Scale Fix enabled (tap Fix UI Scaling to fix now)",
+                                Toast.LENGTH_SHORT)
+                        .show();
+            }
+        }
+        refreshUi();
     }
 
     private void toggleAutoSwitch() {

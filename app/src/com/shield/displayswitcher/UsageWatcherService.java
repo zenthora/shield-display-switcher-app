@@ -13,6 +13,7 @@ import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.PowerManager;
+import android.provider.Settings;
 import android.util.Log;
 
 /**
@@ -186,6 +187,26 @@ public class UsageWatcherService extends Service {
     private void pollForegroundApp() {
         if (mPowerManager != null && !mPowerManager.isInteractive()) {
             return;
+        }
+        if (DisplayModeService.isScalingFixBusy()) {
+            return;
+        }
+        if (mRuleStore.isBootScalingFixEnabled()) {
+            int bootCount = DisplayModeHelper.getBootCount(this);
+            if (bootCount > 0 && mRuleStore.getLastBootFixCount() != bootCount) {
+                mRuleStore.setLastBootFixCount(bootCount);
+                if (DisplayModeHelper.isBroken4kUiScaling(this)
+                        && (Build.VERSION.SDK_INT < Build.VERSION_CODES.M
+                                || Settings.canDrawOverlays(this))) {
+                    Log.i(
+                            TAG,
+                            "First interactive wake after boot: broken 4K UI scaling detected;"
+                                    + " cycling mode");
+                    DisplayModeService.dispatchFixScaling(
+                            this, true, false, !mRuleStore.isShowToasts());
+                    return;
+                }
+            }
         }
         long now = System.currentTimeMillis();
         if (now < mLastEventTimestamp) {

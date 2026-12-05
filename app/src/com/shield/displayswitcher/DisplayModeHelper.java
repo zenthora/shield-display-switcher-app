@@ -3,6 +3,8 @@ package com.shield.displayswitcher;
 import android.app.AppOpsManager;
 import android.content.Context;
 import android.os.Build;
+import android.provider.Settings;
+import android.util.DisplayMetrics;
 import android.view.Display;
 import android.view.WindowManager;
 
@@ -196,5 +198,112 @@ public final class DisplayModeHelper {
                             context.getPackageName());
         }
         return mode == AppOpsManager.MODE_ALLOWED;
+    }
+
+    /** Returns real display metrics for the default display, or null if unavailable. */
+    @SuppressWarnings("deprecation")
+    public static DisplayMetrics getRealDisplayMetrics(Context context) {
+        Display display = getDefaultDisplay(context);
+        if (display == null) {
+            return null;
+        }
+        DisplayMetrics metrics = new DisplayMetrics();
+        display.getRealMetrics(metrics);
+        return metrics;
+    }
+
+    /**
+     * Returns true when Shield TV booted into native 4K UI coordinates ({@code >=3840x2160} at
+     * {@code <=320dpi}) without its standard {@code 1920x1080} WindowManager override size.
+     */
+    public static boolean isBroken4kUiScaling(Context context) {
+        Display.Mode active = getActiveMode(context);
+        DisplayMetrics metrics = getRealDisplayMetrics(context);
+        return active != null
+                && metrics != null
+                && active.getPhysicalWidth() >= 3840
+                && active.getPhysicalHeight() >= 2160
+                && metrics.widthPixels >= 3840
+                && metrics.heightPixels >= 2160
+                && metrics.densityDpi <= 320;
+    }
+
+    /**
+     * Picks an alternate-resolution mode to force Android/Shield WindowManager to reinstate its
+     * {@code 1920x1080} UI override size (prefers {@code 1920x1080} at closest fps, then {@code
+     * 2560x1440}, then any other non-active resolution).
+     */
+    public static Display.Mode findScalingCycleMode(Display.Mode[] modes, Display.Mode active) {
+        if (modes == null || modes.length == 0) {
+            return null;
+        }
+        int activeW = active != null ? active.getPhysicalWidth() : 0;
+        int activeH = active != null ? active.getPhysicalHeight() : 0;
+        float activeFps = active != null ? active.getRefreshRate() : 59.94f;
+
+        if (activeW != 1920 || activeH != 1080) {
+            Display.Mode mode1080p = findClosestFpsForSize(modes, 1920, 1080, activeFps);
+            if (mode1080p != null) {
+                return mode1080p;
+            }
+        }
+        if (activeW != 2560 || activeH != 1440) {
+            Display.Mode mode1440p = findClosestFpsForSize(modes, 2560, 1440, activeFps);
+            if (mode1440p != null) {
+                return mode1440p;
+            }
+        }
+
+        Display.Mode fallback = null;
+        boolean fallbackBelow4k = false;
+        long fallbackArea = -1L;
+        float fallbackDiff = Float.MAX_VALUE;
+        for (Display.Mode mode : modes) {
+            int w = mode.getPhysicalWidth();
+            int h = mode.getPhysicalHeight();
+            if (w <= 0 || h <= 0 || (w == activeW && h == activeH)) {
+                continue;
+            }
+            long area = (long) w * h;
+            boolean below4k = area < 3840L * 2160L;
+            float diff = Math.abs(mode.getRefreshRate() - activeFps);
+            if (fallback == null
+                    || (below4k && !fallbackBelow4k)
+                    || (below4k == fallbackBelow4k
+                            && (area > fallbackArea
+                                    || (area == fallbackArea && diff < fallbackDiff)))) {
+                fallback = mode;
+                fallbackBelow4k = below4k;
+                fallbackArea = area;
+                fallbackDiff = diff;
+            }
+        }
+        return fallback;
+    }
+
+    private static Display.Mode findClosestFpsForSize(
+            Display.Mode[] modes, int targetW, int targetH, float targetFps) {
+        Display.Mode best = null;
+        float bestDiff = Float.MAX_VALUE;
+        for (Display.Mode mode : modes) {
+            if (mode.getPhysicalWidth() == targetW && mode.getPhysicalHeight() == targetH) {
+                float diff = Math.abs(mode.getRefreshRate() - targetFps);
+                if (diff < bestDiff) {
+                    bestDiff = diff;
+                    best = mode;
+                }
+            }
+        }
+        return best;
+    }
+
+    /** Returns {@link Settings.Global#BOOT_COUNT}, or {@code -1} if unavailable. */
+    public static int getBootCount(Context context) {
+        try {
+            return Settings.Global.getInt(
+                    context.getContentResolver(), Settings.Global.BOOT_COUNT, -1);
+        } catch (Exception e) {
+            return -1;
+        }
     }
 }

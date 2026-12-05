@@ -79,6 +79,24 @@
                 android:visibility="gone" />
         </LinearLayout>
 
+        <!-- Scaling Bug Warning Action -->
+        <Button
+            android:id="@+id/btn_fix_scaling_banner"
+            android:layout_width="match_parent"
+            android:layout_height="52dp"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/tv_button_bg"
+            android:focusable="true"
+            android:focusableInTouchMode="false"
+            android:paddingLeft="16dp"
+            android:paddingRight="16dp"
+            android:text="4K UI Scaling Bug Detected — Tap to Fix (1080p -&gt; 4K)"
+            android:textAllCaps="false"
+            android:textColor="#FFD166"
+            android:textSize="14sp"
+            android:textStyle="bold"
+            android:visibility="gone" />
+
         <!-- Primary Quick Actions -->
         <LinearLayout
             android:layout_width="match_parent"
@@ -98,7 +116,21 @@
                 android:text="Toggle 120Hz"
                 android:textAllCaps="false"
                 android:textColor="#FFFFFF"
-                android:textSize="15sp" />
+                android:textSize="14sp" />
+
+            <Button
+                android:id="@+id/btn_fix_scaling"
+                android:layout_width="0dp"
+                android:layout_height="52dp"
+                android:layout_weight="1"
+                android:layout_marginRight="10dp"
+                android:background="@drawable/tv_button_bg"
+                android:focusable="true"
+                android:focusableInTouchMode="false"
+                android:text="Fix UI Scaling"
+                android:textAllCaps="false"
+                android:textColor="#FFFFFF"
+                android:textSize="14sp" />
 
             <Button
                 android:id="@+id/btn_browse_modes"
@@ -109,10 +141,10 @@
                 android:background="@drawable/tv_button_bg"
                 android:focusable="true"
                 android:focusableInTouchMode="false"
-                android:text="Browse &amp; Test Modes"
+                android:text="Browse Modes"
                 android:textAllCaps="false"
                 android:textColor="#FFFFFF"
-                android:textSize="15sp" />
+                android:textSize="14sp" />
 
             <Button
                 android:id="@+id/btn_permissions"
@@ -122,10 +154,10 @@
                 android:background="@drawable/tv_button_bg"
                 android:focusable="true"
                 android:focusableInTouchMode="false"
-                android:text="Permissions &amp; Setup"
+                android:text="Permissions"
                 android:textAllCaps="false"
                 android:textColor="#FFFFFF"
-                android:textSize="15sp" />
+                android:textSize="14sp" />
         </LinearLayout>
 
         <!-- Watcher Settings Row -->
@@ -147,7 +179,7 @@
                 android:text="Auto-Switch: ON"
                 android:textAllCaps="false"
                 android:textColor="#E8F1F8"
-                android:textSize="14sp" />
+                android:textSize="13sp" />
 
             <Button
                 android:id="@+id/btn_debounce"
@@ -161,20 +193,34 @@
                 android:text="Exit Debounce: 3.0s"
                 android:textAllCaps="false"
                 android:textColor="#E8F1F8"
-                android:textSize="14sp" />
+                android:textSize="13sp" />
 
             <Button
                 android:id="@+id/btn_toasts_toggle"
                 android:layout_width="0dp"
                 android:layout_height="48dp"
                 android:layout_weight="1"
+                android:layout_marginRight="10dp"
                 android:background="@drawable/tv_button_bg"
                 android:focusable="true"
                 android:focusableInTouchMode="false"
-                android:text="Switch Toasts: ON"
+                android:text="Switch Toasts: OFF"
                 android:textAllCaps="false"
                 android:textColor="#E8F1F8"
-                android:textSize="14sp" />
+                android:textSize="13sp" />
+
+            <Button
+                android:id="@+id/btn_boot_fix_toggle"
+                android:layout_width="0dp"
+                android:layout_height="48dp"
+                android:layout_weight="1"
+                android:background="@drawable/tv_button_bg"
+                android:focusable="true"
+                android:focusableInTouchMode="false"
+                android:text="Boot Scale Fix: OFF"
+                android:textAllCaps="false"
+                android:textColor="#E8F1F8"
+                android:textSize="13sp" />
         </LinearLayout>
 
         <!-- Per-App Rules Header -->
