@@ -66,6 +66,15 @@ Target component: `com.shield.displayswitcher/.DisplayModeReceiver`
 
 ---
 
+## Troubleshooting & Known Quirks
+
+- **Shield TV UI scaling / DPI issues (including Projectivy Launcher):** Enabling **Show all supported modes in custom display modes** in Shield Developer Options combined with dynamic resolution switching (`4K <-> 1440p/1080p`) can trigger a Shield TV firmware DPI quirk where the launcher or UI renders tiny, cropped, or misaligned.
+  - **Workaround:** Add **Projectivy Launcher** (or your custom launcher) inside **Shield Display Switcher** (**+ Add App Rule**) and assign it to your default display mode (e.g., `3840x2160 @ 59.94Hz`).
+- **Reverting stuck UI scaling (no factory reset required):** Shield Display Switcher never modifies `wm size`, `wm density`, or persistent system settings and never overrides the display mode on boot. Open the app and tap **Restore Default Mode** (or disable/uninstall it) and reboot your Shield; if scaling is still stuck, go to **Settings -> Device Preferences -> Display & Sound -> Resolution**, select **1080p**, and hit **Cancel** (or run `adb shell wm size reset && adb shell wm density reset && adb reboot` if you previously tested manual `wm` commands).
+- **Missing 1440p / 120Hz (or 4K120):** The app can only switch to modes reported by Android and your display's EDID (`Display.getSupportedModes()`). Ensure your TV/AVR port has **HDMI Enhanced / Deep Color** enabled and Shield Developer Options **Show all supported modes in custom display modes** is turned on. NVIDIA Shield TV hardware (HDMI 2.0b / Tegra X1+) does not expose 4K120 modes.
+
+---
+
 ## References & License
 
 - [Roadmap & Architecture Spec](docs/ROADMAP.md)
