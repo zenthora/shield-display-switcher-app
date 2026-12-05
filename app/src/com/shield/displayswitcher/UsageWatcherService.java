@@ -39,6 +39,7 @@ public class UsageWatcherService extends Service {
     private final Handler mHandler = new Handler(Looper.getMainLooper());
     private boolean mPolling = false;
     private long mLastEventTimestamp = 0L;
+    private long mLastPollTimestamp = 0L;
 
     private final Runnable mPollRunnable =
             new Runnable() {
@@ -150,6 +151,7 @@ public class UsageWatcherService extends Service {
             mPolling = true;
             sRunning = true;
             mLastEventTimestamp = 0L;
+            mLastPollTimestamp = 0L;
             Log.i(TAG, "UsageWatcherService started");
             notifyStateChanged();
             mHandler.post(mPollRunnable);
@@ -166,8 +168,10 @@ public class UsageWatcherService extends Service {
     private void stopWatcherCleanly() {
         mPolling = false;
         mHandler.removeCallbacks(mPollRunnable);
+        mLastEventTimestamp = 0L;
+        mLastPollTimestamp = 0L;
         if (mController != null) {
-            mController.clearState();
+            mController.clearStateAndResetRuleOverlay();
         }
         if (sRunning) {
             sRunning = false;
@@ -184,10 +188,17 @@ public class UsageWatcherService extends Service {
             return;
         }
         long now = System.currentTimeMillis();
+        if (now < mLastEventTimestamp) {
+            mLastEventTimestamp = 0L;
+        }
+        if (now < mLastPollTimestamp) {
+            mLastPollTimestamp = 0L;
+        }
+        long minStart = Math.max(0L, now - INITIAL_LOOKBACK_MS);
         long start =
-                mLastEventTimestamp > 0L
-                        ? Math.max(0L, mLastEventTimestamp - OVERLAP_LOOKBACK_MS)
-                        : Math.max(0L, now - INITIAL_LOOKBACK_MS);
+                mLastPollTimestamp > 0L
+                        ? Math.max(minStart, mLastPollTimestamp - OVERLAP_LOOKBACK_MS)
+                        : minStart;
 
         UsageEvents events;
         try {
@@ -199,6 +210,7 @@ public class UsageWatcherService extends Service {
         if (events == null) {
             return;
         }
+        mLastPollTimestamp = now;
 
         UsageEvents.Event event = new UsageEvents.Event();
         String latestPkg = null;
@@ -213,17 +225,17 @@ public class UsageWatcherService extends Service {
                     || type == UsageEvents.Event.MOVE_TO_FOREGROUND) {
                 String pkg = event.getPackageName();
                 long ts = event.getTimeStamp();
-                if (!mRuleStore.isIgnoredPackage(pkg) && ts >= latestTs) {
+                if (!mRuleStore.isIgnoredPackage(pkg)
+                        && ts > mLastEventTimestamp
+                        && ts >= latestTs) {
                     latestTs = ts;
                     latestPkg = pkg;
                 }
             }
         }
 
-        if (latestTs > mLastEventTimestamp) {
-            mLastEventTimestamp = latestTs;
-        }
         if (latestPkg != null) {
+            mLastEventTimestamp = latestTs;
             mController.onForegroundPackage(latestPkg);
         }
     }

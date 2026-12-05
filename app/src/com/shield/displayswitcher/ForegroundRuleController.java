@@ -28,7 +28,7 @@ public class ForegroundRuleController {
     /** Evaluates a newly observed foreground package against enabled per-app rules. */
     public void onForegroundPackage(String packageName) {
         if (!mRuleStore.isWatcherEnabled()) {
-            clearState();
+            clearStateAndResetRuleOverlay();
             return;
         }
         if (mRuleStore.isIgnoredPackage(packageName)) {
@@ -46,7 +46,7 @@ public class ForegroundRuleController {
                 Log.i(TAG, "Matched foreground app " + packageName + " -> " + rule.describeMode());
                 dispatchApplyRule(rule);
             }
-        } else if (mActiveWatchedPackage != null) {
+        } else if (hasActiveRuleOverlay()) {
             scheduleRestore();
         }
     }
@@ -57,9 +57,50 @@ public class ForegroundRuleController {
         mActiveWatchedPackage = null;
     }
 
+    /**
+     * Clears watcher state and removes any active rule-driven overlay (leaves manual overrides
+     * intact).
+     */
+    public void clearStateAndResetRuleOverlay() {
+        boolean shouldReset = hasActiveRuleOverlay();
+        clearState();
+        if (shouldReset) {
+            Log.i(TAG, "Watcher stopped; restoring default display mode");
+            dispatchReset();
+        }
+    }
+
+    private boolean hasActiveRuleOverlay() {
+        String activeRulePkg = DisplayModeService.getActiveRulePackage();
+        return mActiveWatchedPackage != null
+                || (DisplayModeService.getActiveOverlayModeId() > 0
+                        && activeRulePkg != null
+                        && !activeRulePkg.isEmpty());
+    }
+
+    private String activePackageForLog() {
+        return mActiveWatchedPackage != null
+                ? mActiveWatchedPackage
+                : DisplayModeService.getActiveRulePackage();
+    }
+
     private void scheduleRestore() {
-        cancelPendingRestore();
+        if (mPendingRestore != null) {
+            return;
+        }
         long debounceMs = mRuleStore.getDebounceMs();
+        if (debounceMs <= 0L) {
+            if (hasActiveRuleOverlay()) {
+                Log.i(
+                        TAG,
+                        "Immediate restore after leaving "
+                                + activePackageForLog()
+                                + "; restoring default display mode");
+                mActiveWatchedPackage = null;
+                dispatchReset();
+            }
+            return;
+        }
         mPendingRestore =
                 new Runnable() {
                     @Override
@@ -73,11 +114,11 @@ public class ForegroundRuleController {
                                             + mLastObservedPackage);
                             return;
                         }
-                        if (mActiveWatchedPackage != null) {
+                        if (hasActiveRuleOverlay()) {
                             Log.i(
                                     TAG,
                                     "Debounce expired after leaving "
-                                            + mActiveWatchedPackage
+                                            + activePackageForLog()
                                             + "; restoring default display mode");
                             mActiveWatchedPackage = null;
                             dispatchReset();

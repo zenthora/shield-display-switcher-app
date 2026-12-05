@@ -272,6 +272,13 @@ public class MainActivity extends Activity {
         mRuleStore.setWatcherMode(
                 nextEnabled ? RuleStore.WATCHER_MODE_USAGE_STATS : RuleStore.WATCHER_MODE_OFF);
         UsageWatcherService.syncState(this);
+        if (!nextEnabled
+                && !UsageWatcherService.isRunning()
+                && DisplayModeService.getActiveOverlayModeId() > 0
+                && DisplayModeService.getActiveRulePackage() != null
+                && !DisplayModeService.getActiveRulePackage().isEmpty()) {
+            startModeService(DisplayModeService.ACTION_MODE_RESET, null);
+        }
         refreshUi();
 
         if (nextEnabled && !DisplayModeHelper.hasUsageStatsPermission(this)) {
@@ -517,6 +524,7 @@ public class MainActivity extends Activity {
                             public void onClick(DialogInterface dialog, int which) {
                                 if (which == modes.size()) {
                                     mRuleStore.removeRule(packageName);
+                                    resetOverlayIfRuleActive(packageName);
                                 } else {
                                     Display.Mode m = modes.get(which);
                                     mRuleStore.saveRule(
@@ -528,6 +536,7 @@ public class MainActivity extends Activity {
                                                     m.getRefreshRate(),
                                                     m.getModeId(),
                                                     true));
+                                    resetOverlayIfRuleActive(packageName);
                                 }
                                 refreshUi();
                             }
@@ -560,10 +569,15 @@ public class MainActivity extends Activity {
                                             rule.fps,
                                             rule.describeMode());
                                 } else if (which == 2) {
-                                    mRuleStore.saveRule(rule.withEnabled(!rule.enabled));
+                                    boolean nextRuleEnabled = !rule.enabled;
+                                    mRuleStore.saveRule(rule.withEnabled(nextRuleEnabled));
+                                    if (!nextRuleEnabled) {
+                                        resetOverlayIfRuleActive(rule.packageName);
+                                    }
                                     refreshUi();
                                 } else if (which == 3) {
                                     mRuleStore.removeRule(rule.packageName);
+                                    resetOverlayIfRuleActive(rule.packageName);
                                     refreshUi();
                                 }
                             }
@@ -693,6 +707,14 @@ public class MainActivity extends Activity {
                     }
                 });
         return result;
+    }
+
+    private void resetOverlayIfRuleActive(String packageName) {
+        if (packageName != null
+                && DisplayModeService.getActiveOverlayModeId() > 0
+                && packageName.equals(DisplayModeService.getActiveRulePackage())) {
+            startModeService(DisplayModeService.ACTION_MODE_RESET, null);
+        }
     }
 
     private void startModeService(String action, Bundle extras) {
