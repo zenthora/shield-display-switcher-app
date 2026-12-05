@@ -14,8 +14,9 @@ Standalone, open-source per-app **display mode and refresh rate switcher** for *
   - Live active HDMI mode & permission status dashboard.
   - **Supported Modes Browser** querying `display.getSupportedModes()` with a **10-second auto-revert safety dialog** when testing modes.
   - **Installed App Picker** pinning popular streaming & media apps (Artemis, Moonlight, GeForce NOW, Steam Link, RetroArch, Kodi, Plex, Jellyfin, SmartTube).
+  - **Fix UI Scaling & Opt-In Boot Scale Fix:** Detects when Shield TV boots without its standard `1920x1080` UI override (`3840x2160` at `320dpi`) and restores normal UI scaling on demand (**Fix UI Scaling** / auto-shown warning banner) or automatically on boot/wake (**Boot Scale Fix: ON**) via a brief `1080p -> 4K` resolution cycle.
   - **Permissions & Setup** screen with direct shortcuts to Usage Access and Overlay settings plus ADB fallback commands.
-- **Power-User Intent API Preserved**: Exposes `com.shield.MODE_120HZ`, `MODE_SET`, `MODE_TOGGLE`, `MODE_RESET`, and `MODE_LIST` on `com.shield.displayswitcher/.DisplayModeReceiver`.
+- **Power-User Intent API Preserved**: Exposes `com.shield.MODE_120HZ`, `MODE_SET`, `MODE_TOGGLE`, `MODE_RESET`, `MODE_LIST`, and `MODE_FIX_SCALING` on `com.shield.displayswitcher/.DisplayModeReceiver`.
 
 ---
 
@@ -63,14 +64,16 @@ Target component: `com.shield.displayswitcher/.DisplayModeReceiver`
 | `com.shield.MODE_TOGGLE` | Restores default if active; otherwise applies `MODE_SET` extras or `MODE_120HZ`. | Same as `MODE_SET` |
 | `com.shield.MODE_RESET` | Removes the overlay and restores the system default display mode. | `silent` (`boolean`) |
 | `com.shield.MODE_LIST` | Logs all `Display.Mode` entries (with `[ACTIVE]` marker) to `logcat` tag `DisplaySwitcher`. | `silent` (`boolean`) |
+| `com.shield.MODE_FIX_SCALING` | Cycles briefly to `1920x1080` (or another non-4K mode) and restores the prior/default mode to reinstate Shield's `1920x1080` UI override. | `only_if_broken` (`boolean`), `silent` (`boolean`) |
 
 ---
 
 ## Troubleshooting & Known Quirks
 
-- **Shield TV UI scaling / DPI issues (including Projectivy Launcher):** Enabling **Show all supported modes in custom display modes** in Shield Developer Options combined with dynamic resolution switching (`4K <-> 1440p/1080p`) can trigger a Shield TV firmware DPI quirk where the launcher or UI renders tiny, cropped, or misaligned.
-  - **Workaround:** Add **Projectivy Launcher** (or your custom launcher) inside **Shield Display Switcher** (**+ Add App Rule**) and assign it to your default display mode (e.g., `3840x2160 @ 59.94Hz`).
-- **Reverting stuck UI scaling (no factory reset required):** Shield Display Switcher never modifies `wm size`, `wm density`, or persistent system settings and never overrides the display mode on boot. Open the app and tap **Restore Default Mode** (or disable/uninstall it) and reboot your Shield; if scaling is still stuck, go to **Settings -> Device Preferences -> Display & Sound -> Resolution**, select **1080p**, and hit **Cancel** (or run `adb shell wm size reset && adb shell wm density reset && adb reboot` if you previously tested manual `wm` commands).
+- **Shield TV UI scaling / tiny UI after reboot (including Projectivy Launcher):** Enabling **Show all supported modes in custom display modes** in Shield Developer Options causes Shield TV firmware to occasionally drop its `1920x1080` WindowManager UI override on a full reboot, rendering menus and launchers at raw `3840x2160` (`320dpi`, half linear size). Refresh-rate-only switches at 4K do not reset it, whereas switching to a different physical resolution and back (`1080p -> 4K`) immediately restores normal scaling.
+  - **Fix in-app:** Tap **Fix UI Scaling** (or the yellow **4K UI Scaling Bug Detected** banner when shown), or turn **Boot Scale Fix: ON** to automatically detect and cycle `1080p -> 4K` once per affected boot/wake.
+  - **Custom launcher tip:** Adding **Projectivy Launcher** (or your custom launcher) in **+ Add App Rule** assigned to your default display mode (`3840x2160 @ 59.94Hz`) also ensures launcher layouts stay consistent after exiting 1080p/1440p apps.
+- **Reverting stuck UI scaling (no factory reset required):** Shield Display Switcher never modifies `wm size`, `wm density`, or persistent system settings. If scaling got stuck, tap **Fix UI Scaling** (or **Toggle 120Hz** then **Restore Default Mode**) to trigger a physical resolution cycle; if you want to disable custom modes permanently, tap **Restore Default Mode**, turn off **Show all supported modes in custom display modes** in Developer Options, and restart. *(Only run `adb shell wm size reset && adb shell wm density reset && adb reboot` if you previously ran manual `wm` commands.)*
 - **Missing 1440p / 120Hz (or 4K120):** The app can only switch to modes reported by Android and your display's EDID (`Display.getSupportedModes()`). Ensure your TV/AVR port has **HDMI Enhanced / Deep Color** enabled and Shield Developer Options **Show all supported modes in custom display modes** is turned on. NVIDIA Shield TV hardware (HDMI 2.0b / Tegra X1+) does not expose 4K120 modes.
 
 ---
