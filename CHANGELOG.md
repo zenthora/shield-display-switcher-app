@@ -1,3 +1,12 @@
+## [1.1.0] - 2026-12-05
+
+### 🚀 Features
+
+- *(scaling)* Add opt-in boot scaling fix, dashboard repair button, and MODE_FIX_SCALING
+
+### 📚 Documentation
+
+- Document Fix UI Scaling, Boot Scale Fix, and MODE_FIX_SCALING
 ## [1.0.1] - 2026-12-05
 
 ### 🐛 Bug Fixes
