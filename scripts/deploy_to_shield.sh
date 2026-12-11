@@ -96,6 +96,8 @@ echo "ADB authorized!"
 if [[ "$DEVICE" != *:* ]]; then
     echo "=== Enabling ADB TCP port 5555 ==="
     adb -s "$DEVICE" tcpip 5555 || true
+    sleep 1
+    adb -s "$DEVICE" wait-for-device
 fi
 
 echo "=== Pushing ShieldDisplaySwitcher.apk to /storage/emulated/0/Download/ ==="

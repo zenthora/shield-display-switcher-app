@@ -5,7 +5,7 @@ APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BUILD_DIR="$APP_DIR/build"
 SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Android/Sdk}}"
 
-if { ! command -v aapt2 >/dev/null 2>&1 || ! command -v d8 >/dev/null 2>&1 || ! command -v apksigner >/dev/null 2>&1; } && [ -d "$SDK_ROOT/build-tools" ]; then
+if { ! command -v aapt2 >/dev/null 2>&1 || ! command -v d8 >/dev/null 2>&1 || ! command -v zipalign >/dev/null 2>&1 || ! command -v apksigner >/dev/null 2>&1; } && [ -d "$SDK_ROOT/build-tools" ]; then
     LATEST_BUILD_TOOLS="$(find "$SDK_ROOT/build-tools" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort -V | tail -n 1 || true)"
     if [ -n "$LATEST_BUILD_TOOLS" ]; then
         export PATH="$LATEST_BUILD_TOOLS:$PATH"
@@ -98,20 +98,35 @@ else
     exit 1
 fi
 
-# 5. Sign APK into build/ShieldDisplaySwitcher.apk
-KEYSTORE="${KEYSTORE:-$HOME/.android/debug.keystore}"
-KEYSTORE_PASS="${KEYSTORE_PASS:-android}"
-KEY_ALIAS="${KEY_ALIAS:-androiddebugkey}"
+# 4b. Align APK entries (required on 4-byte boundaries for SDK 30+ resources.arsc)
+if ! command -v zipalign >/dev/null 2>&1; then
+    echo "Error: zipalign not found in PATH." >&2
+    exit 1
+fi
+zipalign -p -f 4 "$BUILD_DIR/unsigned.apk" "$BUILD_DIR/aligned.apk"
 
-if [ ! -f "$KEYSTORE" ]; then
-    mkdir -p "$(dirname "$KEYSTORE")"
-    keytool -genkeypair -v \
-        -keystore "$KEYSTORE" \
-        -storepass "$KEYSTORE_PASS" \
-        -keypass "$KEYSTORE_PASS" \
-        -alias "$KEY_ALIAS" \
-        -keyalg RSA -keysize 2048 -validity 10000 \
-        -dname "CN=Android Debug,O=Android,C=US" >/dev/null 2>&1
+# 5. Sign APK into build/ShieldDisplaySwitcher.apk
+REQUIRE_RELEASE_SIGNING="${REQUIRE_RELEASE_SIGNING:-0}"
+if [ "$REQUIRE_RELEASE_SIGNING" = "1" ]; then
+    if [ -z "${KEYSTORE:-}" ] || [ -z "${KEYSTORE_PASS:-}" ] || [ -z "${KEY_ALIAS:-}" ] || [ ! -f "$KEYSTORE" ]; then
+        echo "Error: Release signing required (REQUIRE_RELEASE_SIGNING=1), but KEYSTORE, KEYSTORE_PASS, or KEY_ALIAS is missing/invalid." >&2
+        exit 1
+    fi
+else
+    KEYSTORE="${KEYSTORE:-$HOME/.android/debug.keystore}"
+    KEYSTORE_PASS="${KEYSTORE_PASS:-android}"
+    KEY_ALIAS="${KEY_ALIAS:-androiddebugkey}"
+
+    if [ ! -f "$KEYSTORE" ]; then
+        mkdir -p "$(dirname "$KEYSTORE")"
+        keytool -genkeypair -v \
+            -keystore "$KEYSTORE" \
+            -storepass "$KEYSTORE_PASS" \
+            -keypass "$KEYSTORE_PASS" \
+            -alias "$KEY_ALIAS" \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=Android Debug,O=Android,C=US" >/dev/null 2>&1
+    fi
 fi
 
 apksigner sign \
@@ -120,8 +135,9 @@ apksigner sign \
     --ks-key-alias "$KEY_ALIAS" \
     --key-pass "pass:$KEYSTORE_PASS" \
     --out "$BUILD_DIR/ShieldDisplaySwitcher.apk" \
-    "$BUILD_DIR/unsigned.apk"
+    "$BUILD_DIR/aligned.apk"
 
 apksigner verify "$BUILD_DIR/ShieldDisplaySwitcher.apk"
+zipalign -c -p 4 "$BUILD_DIR/ShieldDisplaySwitcher.apk"
 
 ls -lh "$BUILD_DIR/ShieldDisplaySwitcher.apk"
