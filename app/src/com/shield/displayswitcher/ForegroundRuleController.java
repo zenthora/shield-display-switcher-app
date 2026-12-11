@@ -1,15 +1,8 @@
 package com.shield.displayswitcher;
 
-import android.content.Context;
-import android.content.Intent;
-import android.os.Build;
-import android.os.Handler;
-import android.os.Looper;
 import android.util.Log;
 
-/**
- * Foreground-package rule matcher and Exit-Task Debounce Guard used by the foreground app watcher.
- */
+/** Foreground-package rule matcher and Exit-Task Debounce Guard used by {@link UsageAppWatcher}. */
 public class ForegroundRuleController {
     private static final String TAG = "DisplaySwitcher";
 
@@ -49,10 +42,6 @@ public class ForegroundRuleController {
     private final Scheduler mScheduler;
     private Runnable mPendingRestore;
     private String mLastObservedPackage = "";
-
-    public ForegroundRuleController(Context context, RuleStore ruleStore) {
-        this(ruleStore, createServiceGateway(context), createMainLooperScheduler());
-    }
 
     public ForegroundRuleController(
             RuleRepository ruleRepository, DisplayModeGateway gateway, Scheduler scheduler) {
@@ -165,68 +154,5 @@ public class ForegroundRuleController {
                     }
                 };
         mScheduler.postDelayed(mPendingRestore, debounceMs);
-    }
-
-    private static Scheduler createMainLooperScheduler() {
-        final Handler handler = new Handler(Looper.getMainLooper());
-        return new Scheduler() {
-            @Override
-            public void postDelayed(Runnable action, long delayMs) {
-                handler.postDelayed(action, delayMs);
-            }
-
-            @Override
-            public void removeCallbacks(Runnable action) {
-                handler.removeCallbacks(action);
-            }
-        };
-    }
-
-    private static DisplayModeGateway createServiceGateway(final Context context) {
-        final Context appContext = context.getApplicationContext();
-        return new DisplayModeGateway() {
-            @Override
-            public int getActiveOverlayModeId() {
-                return DisplayModeService.getActiveOverlayModeId();
-            }
-
-            @Override
-            public String getActiveRulePackage() {
-                return DisplayModeService.getActiveRulePackage();
-            }
-
-            @Override
-            public void applyRule(DisplayModeRule rule, boolean silent) {
-                Intent serviceIntent = new Intent(appContext, DisplayModeService.class);
-                serviceIntent.setAction(DisplayModeService.ACTION_MODE_SET);
-                serviceIntent.putExtra(DisplayModeService.EXTRA_WIDTH, rule.width);
-                serviceIntent.putExtra(DisplayModeService.EXTRA_HEIGHT, rule.height);
-                serviceIntent.putExtra(DisplayModeService.EXTRA_FPS, rule.fps);
-                serviceIntent.putExtra(DisplayModeService.EXTRA_MODE_ID, rule.modeId);
-                serviceIntent.putExtra(DisplayModeService.EXTRA_SOURCE_PACKAGE, rule.packageName);
-                serviceIntent.putExtra(DisplayModeService.EXTRA_SILENT, silent);
-                startModeService(appContext, serviceIntent);
-            }
-
-            @Override
-            public void resetMode(boolean silent) {
-                Intent serviceIntent = new Intent(appContext, DisplayModeService.class);
-                serviceIntent.setAction(DisplayModeService.ACTION_MODE_RESET);
-                serviceIntent.putExtra(DisplayModeService.EXTRA_SILENT, silent);
-                startModeService(appContext, serviceIntent);
-            }
-        };
-    }
-
-    private static void startModeService(Context context, Intent serviceIntent) {
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(serviceIntent);
-            } else {
-                context.startService(serviceIntent);
-            }
-        } catch (Exception e) {
-            Log.e(TAG, "ForegroundRuleController failed to start DisplayModeService", e);
-        }
     }
 }

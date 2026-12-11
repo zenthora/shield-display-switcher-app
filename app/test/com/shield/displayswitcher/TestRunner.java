@@ -11,9 +11,11 @@ public final class TestRunner {
             throw new IllegalStateException("Run TestRunner with JVM assertions enabled (-ea).");
         }
 
+        runSuite("AutoRevertStateTest", AutoRevertStateTest::runAll);
         runSuite("DisplayModeHelperTest", DisplayModeHelperTest::runAll);
         runSuite("DisplayModeRuleTest", DisplayModeRuleTest::runAll);
         runSuite("ForegroundRuleControllerTest", ForegroundRuleControllerTest::runAll);
+        runSuite("UsageAppWatcherTest", UsageAppWatcherTest::runAll);
 
         System.out.println("ALL UNIT TESTS PASSED");
     }

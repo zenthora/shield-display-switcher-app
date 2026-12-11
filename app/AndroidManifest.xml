@@ -10,7 +10,6 @@
     <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS"
         tools:ignore="ProtectedPermissions" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
-    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
 
     <queries>
         <intent>
@@ -58,14 +57,8 @@
                 <action android:name="com.shield.MODE_TOGGLE" />
                 <action android:name="com.shield.MODE_LIST" />
                 <action android:name="com.shield.MODE_FIX_SCALING" />
-                <action android:name="com.shield.displayswitcher.CONFIRM_MODE" />
             </intent-filter>
         </service>
-
-        <service
-            android:name=".UsageWatcherService"
-            android:enabled="true"
-            android:exported="false" />
 
         <receiver
             android:name=".DisplayModeReceiver"
