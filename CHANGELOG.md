@@ -1,3 +1,18 @@
+## [1.1.1] - 2026-12-11
+
+### 🐛 Bug Fixes
+
+- *(core)* Harden mode resolution, fix rule shadow state, and add unit tests
+- *(service)* Unify foreground service, fix safety revert, boot/wake race, and FGS lifecycle
+- *(ui)* Preserve safety dialog and D-pad focus, load apps async, and modernize lambdas
+
+### 📚 Documentation
+
+- Rewrite CONTEXT.md, replace Tasker ADR with app ADRs, and update README/ROADMAP
+
+### 💼 Other
+
+- *(ci)* Add zipalign, enforce release signing on tags, and harden CI/deploy
 ## [1.1.0] - 2026-12-05
 
 ### 🚀 Features
