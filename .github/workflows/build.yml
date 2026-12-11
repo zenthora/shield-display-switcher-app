@@ -117,5 +117,6 @@ jobs:
           gh release create "${GITHUB_REF_NAME}" \
             dist/ShieldDisplaySwitcher.apk \
             dist/ShieldDisplaySwitcher.apk.sha256 \
+            --repo "${GITHUB_REPOSITORY}" \
             --title "Shield Display Switcher ${GITHUB_REF_NAME}" \
             --generate-notes
