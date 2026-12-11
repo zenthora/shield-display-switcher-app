@@ -30,8 +30,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y shellcheck libxml2-utils
-          bash -n app/build.sh scripts/deploy_to_shield.sh
-          shellcheck app/build.sh scripts/deploy_to_shield.sh
+          bash -n app/build.sh app/test.sh scripts/deploy_to_shield.sh
+          shellcheck app/build.sh app/test.sh scripts/deploy_to_shield.sh
           xmllint --noout app/AndroidManifest.xml \
             app/res/values/*.xml \
             app/res/drawable/*.xml \
@@ -77,6 +77,9 @@ jobs:
             printf '%s' "$KEYSTORE_BASE64" | base64 --decode > /tmp/release.keystore
             echo "KEYSTORE=/tmp/release.keystore" >> "$GITHUB_ENV"
           fi
+
+      - name: Run unit tests
+        run: bash ./app/test.sh
 
       - name: Build ShieldDisplaySwitcher APK
         env:

@@ -8,21 +8,57 @@ import android.os.Looper;
 import android.util.Log;
 
 /**
- * Foreground-package rule matcher and Exit-Task Debounce Guard used by {@link UsageWatcherService}.
+ * Foreground-package rule matcher and Exit-Task Debounce Guard used by the foreground app watcher.
  */
 public class ForegroundRuleController {
     private static final String TAG = "DisplaySwitcher";
 
-    private final Context mContext;
-    private final RuleStore mRuleStore;
-    private final Handler mHandler = new Handler(Looper.getMainLooper());
+    /** Read-only repository of watcher configuration and per-app rules. */
+    public interface RuleRepository {
+        boolean isWatcherEnabled();
+
+        boolean isIgnoredPackage(String packageName);
+
+        DisplayModeRule getEnabledRule(String packageName);
+
+        long getDebounceMs();
+
+        boolean isShowToasts();
+    }
+
+    /** Gateway to query and update the active display mode overlay. */
+    public interface DisplayModeGateway {
+        int getActiveOverlayModeId();
+
+        String getActiveRulePackage();
+
+        void applyRule(DisplayModeRule rule, boolean silent);
+
+        void resetMode(boolean silent);
+    }
+
+    /** Scheduler abstraction enabling deterministic JVM unit testing without Android Looper. */
+    public interface Scheduler {
+        void postDelayed(Runnable action, long delayMs);
+
+        void removeCallbacks(Runnable action);
+    }
+
+    private final RuleRepository mRuleStore;
+    private final DisplayModeGateway mGateway;
+    private final Scheduler mScheduler;
     private Runnable mPendingRestore;
     private String mLastObservedPackage = "";
-    private String mActiveWatchedPackage = null;
 
     public ForegroundRuleController(Context context, RuleStore ruleStore) {
-        mContext = context.getApplicationContext();
-        mRuleStore = ruleStore;
+        this(ruleStore, createServiceGateway(context), createMainLooperScheduler());
+    }
+
+    public ForegroundRuleController(
+            RuleRepository ruleRepository, DisplayModeGateway gateway, Scheduler scheduler) {
+        mRuleStore = ruleRepository;
+        mGateway = gateway;
+        mScheduler = scheduler;
     }
 
     /** Evaluates a newly observed foreground package against enabled per-app rules. */
@@ -40,21 +76,20 @@ public class ForegroundRuleController {
 
         if (rule != null) {
             cancelPendingRestore();
-            if (!packageName.equals(mActiveWatchedPackage)
-                    || DisplayModeService.getActiveOverlayModeId() == 0) {
-                mActiveWatchedPackage = packageName;
+            if (mGateway.getActiveOverlayModeId() == 0
+                    || !packageName.equals(mGateway.getActiveRulePackage())) {
                 Log.i(TAG, "Matched foreground app " + packageName + " -> " + rule.describeMode());
-                dispatchApplyRule(rule);
+                mGateway.applyRule(rule, !mRuleStore.isShowToasts());
             }
         } else if (hasActiveRuleOverlay()) {
             scheduleRestore();
         }
     }
 
-    /** Cancels any pending debounce restore and clears the tracked active rule package. */
+    /** Cancels any pending debounce restore and clears observed foreground state. */
     public void clearState() {
         cancelPendingRestore();
-        mActiveWatchedPackage = null;
+        mLastObservedPackage = "";
     }
 
     /**
@@ -66,22 +101,28 @@ public class ForegroundRuleController {
         clearState();
         if (shouldReset) {
             Log.i(TAG, "Watcher stopped; restoring default display mode");
-            dispatchReset();
+            mGateway.resetMode(!mRuleStore.isShowToasts());
+        }
+    }
+
+    /** Cancels a scheduled exit-debounce restore without altering overlay state. */
+    public void cancelPendingRestore() {
+        if (mPendingRestore != null) {
+            mScheduler.removeCallbacks(mPendingRestore);
+            mPendingRestore = null;
         }
     }
 
     private boolean hasActiveRuleOverlay() {
-        String activeRulePkg = DisplayModeService.getActiveRulePackage();
-        return mActiveWatchedPackage != null
-                || (DisplayModeService.getActiveOverlayModeId() > 0
-                        && activeRulePkg != null
-                        && !activeRulePkg.isEmpty());
+        String activeRulePkg = mGateway.getActiveRulePackage();
+        return mGateway.getActiveOverlayModeId() > 0
+                && activeRulePkg != null
+                && !activeRulePkg.isEmpty();
     }
 
     private String activePackageForLog() {
-        return mActiveWatchedPackage != null
-                ? mActiveWatchedPackage
-                : DisplayModeService.getActiveRulePackage();
+        String pkg = mGateway.getActiveRulePackage();
+        return (pkg != null && !pkg.isEmpty()) ? pkg : "ruled app";
     }
 
     private void scheduleRestore() {
@@ -96,8 +137,7 @@ public class ForegroundRuleController {
                         "Immediate restore after leaving "
                                 + activePackageForLog()
                                 + "; restoring default display mode");
-                mActiveWatchedPackage = null;
-                dispatchReset();
+                mGateway.resetMode(!mRuleStore.isShowToasts());
             }
             return;
         }
@@ -120,46 +160,70 @@ public class ForegroundRuleController {
                                     "Debounce expired after leaving "
                                             + activePackageForLog()
                                             + "; restoring default display mode");
-                            mActiveWatchedPackage = null;
-                            dispatchReset();
+                            mGateway.resetMode(!mRuleStore.isShowToasts());
                         }
                     }
                 };
-        mHandler.postDelayed(mPendingRestore, debounceMs);
+        mScheduler.postDelayed(mPendingRestore, debounceMs);
     }
 
-    private void cancelPendingRestore() {
-        if (mPendingRestore != null) {
-            mHandler.removeCallbacks(mPendingRestore);
-            mPendingRestore = null;
-        }
+    private static Scheduler createMainLooperScheduler() {
+        final Handler handler = new Handler(Looper.getMainLooper());
+        return new Scheduler() {
+            @Override
+            public void postDelayed(Runnable action, long delayMs) {
+                handler.postDelayed(action, delayMs);
+            }
+
+            @Override
+            public void removeCallbacks(Runnable action) {
+                handler.removeCallbacks(action);
+            }
+        };
     }
 
-    private void dispatchApplyRule(DisplayModeRule rule) {
-        Intent serviceIntent = new Intent(mContext, DisplayModeService.class);
-        serviceIntent.setAction(DisplayModeService.ACTION_MODE_SET);
-        serviceIntent.putExtra(DisplayModeService.EXTRA_WIDTH, rule.width);
-        serviceIntent.putExtra(DisplayModeService.EXTRA_HEIGHT, rule.height);
-        serviceIntent.putExtra(DisplayModeService.EXTRA_FPS, rule.fps);
-        serviceIntent.putExtra(DisplayModeService.EXTRA_MODE_ID, rule.modeId);
-        serviceIntent.putExtra(DisplayModeService.EXTRA_SOURCE_PACKAGE, rule.packageName);
-        serviceIntent.putExtra(DisplayModeService.EXTRA_SILENT, !mRuleStore.isShowToasts());
-        startModeService(serviceIntent);
+    private static DisplayModeGateway createServiceGateway(final Context context) {
+        final Context appContext = context.getApplicationContext();
+        return new DisplayModeGateway() {
+            @Override
+            public int getActiveOverlayModeId() {
+                return DisplayModeService.getActiveOverlayModeId();
+            }
+
+            @Override
+            public String getActiveRulePackage() {
+                return DisplayModeService.getActiveRulePackage();
+            }
+
+            @Override
+            public void applyRule(DisplayModeRule rule, boolean silent) {
+                Intent serviceIntent = new Intent(appContext, DisplayModeService.class);
+                serviceIntent.setAction(DisplayModeService.ACTION_MODE_SET);
+                serviceIntent.putExtra(DisplayModeService.EXTRA_WIDTH, rule.width);
+                serviceIntent.putExtra(DisplayModeService.EXTRA_HEIGHT, rule.height);
+                serviceIntent.putExtra(DisplayModeService.EXTRA_FPS, rule.fps);
+                serviceIntent.putExtra(DisplayModeService.EXTRA_MODE_ID, rule.modeId);
+                serviceIntent.putExtra(DisplayModeService.EXTRA_SOURCE_PACKAGE, rule.packageName);
+                serviceIntent.putExtra(DisplayModeService.EXTRA_SILENT, silent);
+                startModeService(appContext, serviceIntent);
+            }
+
+            @Override
+            public void resetMode(boolean silent) {
+                Intent serviceIntent = new Intent(appContext, DisplayModeService.class);
+                serviceIntent.setAction(DisplayModeService.ACTION_MODE_RESET);
+                serviceIntent.putExtra(DisplayModeService.EXTRA_SILENT, silent);
+                startModeService(appContext, serviceIntent);
+            }
+        };
     }
 
-    private void dispatchReset() {
-        Intent serviceIntent = new Intent(mContext, DisplayModeService.class);
-        serviceIntent.setAction(DisplayModeService.ACTION_MODE_RESET);
-        serviceIntent.putExtra(DisplayModeService.EXTRA_SILENT, !mRuleStore.isShowToasts());
-        startModeService(serviceIntent);
-    }
-
-    private void startModeService(Intent serviceIntent) {
+    private static void startModeService(Context context, Intent serviceIntent) {
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                mContext.startForegroundService(serviceIntent);
+                context.startForegroundService(serviceIntent);
             } else {
-                mContext.startService(serviceIntent);
+                context.startService(serviceIntent);
             }
         } catch (Exception e) {
             Log.e(TAG, "ForegroundRuleController failed to start DisplayModeService", e);

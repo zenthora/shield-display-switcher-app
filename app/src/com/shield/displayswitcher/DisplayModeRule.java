@@ -4,6 +4,7 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.util.Locale;
+import java.util.Objects;
 
 /** Persisted per-app display mode override rule. */
 public class DisplayModeRule {
@@ -80,5 +81,29 @@ public class DisplayModeRule {
             return null;
         }
         return new DisplayModeRule(pkg, label, width, height, fps, modeId, enabled);
+    }
+
+    @Override
+    public boolean equals(Object o) {
+        if (this == o) {
+            return true;
+        }
+        if (!(o instanceof DisplayModeRule)) {
+            return false;
+        }
+        DisplayModeRule other = (DisplayModeRule) o;
+        return width == other.width
+                && height == other.height
+                && Float.floatToIntBits(fps) == Float.floatToIntBits(other.fps)
+                && modeId == other.modeId
+                && enabled == other.enabled
+                && Objects.equals(packageName, other.packageName)
+                && Objects.equals(appLabel, other.appLabel);
+    }
+
+    @Override
+    public int hashCode() {
+        return Objects.hash(
+                packageName, appLabel, width, height, Float.floatToIntBits(fps), modeId, enabled);
     }
 }
