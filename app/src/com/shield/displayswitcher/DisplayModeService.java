@@ -4,8 +4,10 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.Service;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.graphics.PixelFormat;
 import android.os.Build;
 import android.os.Bundle;
@@ -21,9 +23,12 @@ import android.view.View;
 import android.view.WindowManager;
 import android.widget.Toast;
 
+import java.util.UUID;
+
 /**
- * Foreground service holding a 1x1 non-focusable {@code TYPE_APPLICATION_OVERLAY} view with {@code
- * preferredDisplayModeId} to force the active HDMI display mode without stealing focus.
+ * Unified foreground service managing the 1x1 non-focusable {@code TYPE_APPLICATION_OVERLAY}
+ * display mode window, safety-revert countdown, post-boot/wake UI scaling repair, and {@link
+ * UsageAppWatcher}.
  */
 public class DisplayModeService extends Service {
     private static final String TAG = "DisplaySwitcher";
@@ -37,6 +42,9 @@ public class DisplayModeService extends Service {
     public static final String ACTION_MODE_LIST = "com.shield.MODE_LIST";
     public static final String ACTION_MODE_FIX_SCALING = "com.shield.MODE_FIX_SCALING";
     public static final String ACTION_CONFIRM_MODE = "com.shield.displayswitcher.CONFIRM_MODE";
+    public static final String ACTION_REVERT_TEST = "com.shield.displayswitcher.REVERT_TEST";
+    public static final String ACTION_SYNC_STATE = "com.shield.displayswitcher.SYNC_STATE";
+    public static final String ACTION_BOOT_INIT = "com.shield.displayswitcher.BOOT_INIT";
     public static final String ACTION_STATE_CHANGED = "com.shield.displayswitcher.STATE_CHANGED";
 
     public static final String EXTRA_MODE_ID = "mode_id";
@@ -48,24 +56,46 @@ public class DisplayModeService extends Service {
     public static final String EXTRA_AUTO_REVERT_MS = "auto_revert_ms";
     public static final String EXTRA_ONLY_IF_BROKEN = "only_if_broken";
     public static final String EXTRA_BOOT_FIX = "boot_fix";
+    private static final String EXTRA_INTERNAL_TOKEN = "internal_token";
 
     private static final long SCALING_CYCLE_HOLD_MS = 1500L;
     private static final long BOOT_SCALING_DELAY_MS = 2000L;
+    private static final String INTERNAL_TOKEN = UUID.randomUUID().toString();
 
     private static volatile int sActiveOverlayModeId = 0;
     private static volatile String sActiveOverlayDescription = "";
     private static volatile String sActiveSourcePackage = "";
-    private static volatile boolean sScalingCycleInProgress = false;
-    private static volatile boolean sBootCheckPending = false;
+    private static volatile boolean sWatcherRunning = false;
+    private static volatile boolean sServiceRunning = false;
 
     private WindowManager mWindowManager;
     private PowerManager mPowerManager;
+    private RuleStore mRuleStore;
+    private UsageAppWatcher mWatcher;
+    private final AutoRevertState mAutoRevertState = new AutoRevertState();
+    private final Handler mHandler = new Handler(Looper.getMainLooper());
+
     private View mOverlayView;
     private int mCurrentModeId = 0;
-    private final Handler mHandler = new Handler(Looper.getMainLooper());
+    private int mLastStartId = 0;
+    private boolean mScalingCycleInProgress = false;
+    private boolean mScreenReceiverRegistered = false;
     private Runnable mAutoRevertRunnable;
     private Runnable mScalingCycleRunnable;
     private Runnable mPendingBootCheckRunnable;
+
+    private final BroadcastReceiver mScreenReceiver =
+            new BroadcastReceiver() {
+                @Override
+                public void onReceive(Context context, Intent intent) {
+                    String action = intent != null ? intent.getAction() : null;
+                    if (Intent.ACTION_SCREEN_ON.equals(action)) {
+                        onScreenOn();
+                    } else if (Intent.ACTION_SCREEN_OFF.equals(action)) {
+                        onScreenOff();
+                    }
+                }
+            };
 
     /** Returns true when {@code action} is part of the public {@code com.shield.MODE_*} API. */
     public static boolean isSupportedPublicAction(String action) {
@@ -77,28 +107,70 @@ public class DisplayModeService extends Service {
                 || ACTION_MODE_FIX_SCALING.equals(action);
     }
 
-    public static boolean isScalingFixBusy() {
-        return sScalingCycleInProgress || sBootCheckPending;
-    }
-
-    /** Dispatches {@link #ACTION_MODE_FIX_SCALING} to {@link DisplayModeService}. */
-    public static void dispatchFixScaling(
-            Context context, boolean onlyIfBroken, boolean bootFix, boolean silent) {
+    /** Starts a service cleanly using {@code startForegroundService} on API 26+. */
+    public static boolean startServiceCompat(Context context, Intent intent) {
         Context appContext = context.getApplicationContext();
-        Intent intent = new Intent(appContext, DisplayModeService.class);
-        intent.setAction(ACTION_MODE_FIX_SCALING);
-        intent.putExtra(EXTRA_ONLY_IF_BROKEN, onlyIfBroken);
-        intent.putExtra(EXTRA_BOOT_FIX, bootFix);
-        intent.putExtra(EXTRA_SILENT, silent);
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 appContext.startForegroundService(intent);
             } else {
                 appContext.startService(intent);
             }
+            return true;
         } catch (Exception e) {
-            Log.e(TAG, "Failed to dispatch ACTION_MODE_FIX_SCALING", e);
+            Log.e(TAG, "Failed to start service: " + e.getMessage(), e);
+            return false;
         }
+    }
+
+    /** Syncs foreground app watcher and deferred boot-fix state with persisted preferences. */
+    public static void syncState(Context context) {
+        Context appContext = context.getApplicationContext();
+        RuleStore store = new RuleStore(appContext);
+        if (!sServiceRunning
+                && !isWatcherEligible(appContext, store)
+                && !needsDeferredBootScalingFix(appContext, store)) {
+            return;
+        }
+        startServiceCompat(appContext, createInternalIntent(appContext, ACTION_SYNC_STATE));
+    }
+
+    /** Initializes watcher and post-boot UI scaling detection after {@code BOOT_COMPLETED}. */
+    public static void onBootCompleted(Context context) {
+        Context appContext = context.getApplicationContext();
+        RuleStore store = new RuleStore(appContext);
+        if (!isWatcherEligible(appContext, store)
+                && !needsDeferredBootScalingFix(appContext, store)) {
+            return;
+        }
+        startServiceCompat(appContext, createInternalIntent(appContext, ACTION_BOOT_INIT));
+    }
+
+    /** Confirms an active 10-second safety test mode switch from the in-app dialog. */
+    public static void confirmMode(Context context, boolean silent) {
+        Context appContext = context.getApplicationContext();
+        Intent intent = createInternalIntent(appContext, ACTION_CONFIRM_MODE);
+        intent.putExtra(EXTRA_SILENT, silent);
+        startServiceCompat(appContext, intent);
+    }
+
+    /** Immediately reverts an active 10-second safety test to its exact prior mode/default. */
+    public static void revertPendingTest(Context context, boolean silent) {
+        Context appContext = context.getApplicationContext();
+        Intent intent = createInternalIntent(appContext, ACTION_REVERT_TEST);
+        intent.putExtra(EXTRA_SILENT, silent);
+        startServiceCompat(appContext, intent);
+    }
+
+    /** Dispatches {@link #ACTION_MODE_FIX_SCALING} to {@link DisplayModeService}. */
+    public static void dispatchFixScaling(
+            Context context, boolean onlyIfBroken, boolean bootFix, boolean silent) {
+        Context appContext = context.getApplicationContext();
+        Intent intent = createInternalIntent(appContext, ACTION_MODE_FIX_SCALING);
+        intent.putExtra(EXTRA_ONLY_IF_BROKEN, onlyIfBroken);
+        intent.putExtra(EXTRA_BOOT_FIX, bootFix);
+        intent.putExtra(EXTRA_SILENT, silent);
+        startServiceCompat(appContext, intent);
     }
 
     public static int getActiveOverlayModeId() {
@@ -113,11 +185,99 @@ public class DisplayModeService extends Service {
         return sActiveSourcePackage;
     }
 
+    public static boolean isWatcherRunning() {
+        return sWatcherRunning;
+    }
+
+    private static Intent createInternalIntent(Context appContext, String action) {
+        Intent intent = new Intent(appContext, DisplayModeService.class);
+        intent.setAction(action);
+        intent.putExtra(EXTRA_INTERNAL_TOKEN, INTERNAL_TOKEN);
+        return intent;
+    }
+
+    private static boolean hasValidInternalToken(Intent intent) {
+        return intent != null && INTERNAL_TOKEN.equals(intent.getStringExtra(EXTRA_INTERNAL_TOKEN));
+    }
+
+    private static boolean canDrawOverlays(Context context) {
+        return Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(context);
+    }
+
+    private static boolean isWatcherEligible(Context context, RuleStore store) {
+        return RuleStore.WATCHER_MODE_USAGE_STATS.equals(store.getWatcherMode())
+                && DisplayModeHelper.hasUsageStatsPermission(context)
+                && context.getSystemService(Context.USAGE_STATS_SERVICE) != null;
+    }
+
+    private static boolean needsDeferredBootScalingFix(Context context, RuleStore store) {
+        if (!store.isBootScalingFixEnabled() || !canDrawOverlays(context)) {
+            return false;
+        }
+        int bootCount = DisplayModeHelper.getBootCount(context);
+        return bootCount > 0 && store.getLastBootFixCount() != bootCount;
+    }
+
     @Override
     public void onCreate() {
         super.onCreate();
+        sServiceRunning = true;
         mWindowManager = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
         mPowerManager = (PowerManager) getSystemService(Context.POWER_SERVICE);
+        mRuleStore = new RuleStore(this);
+        mWatcher =
+                new UsageAppWatcher(
+                        this,
+                        mRuleStore,
+                        new ForegroundRuleController.DisplayModeGateway() {
+                            @Override
+                            public int getActiveOverlayModeId() {
+                                return mCurrentModeId;
+                            }
+
+                            @Override
+                            public String getActiveRulePackage() {
+                                return sActiveSourcePackage;
+                            }
+
+                            @Override
+                            public void applyRule(DisplayModeRule rule, boolean silent) {
+                                applyMode(
+                                        rule.modeId,
+                                        rule.width,
+                                        rule.height,
+                                        rule.fps,
+                                        rule.packageName,
+                                        0L,
+                                        silent);
+                                finishIfIdle();
+                            }
+
+                            @Override
+                            public void resetMode(boolean silent) {
+                                cancelScalingCycle();
+                                resetDisplayMode(silent);
+                                finishIfIdle();
+                            }
+                        },
+                        mHandler,
+                        new UsageAppWatcher.Callbacks() {
+                            @Override
+                            public boolean isInteractive() {
+                                return DisplayModeService.this.isInteractive();
+                            }
+
+                            @Override
+                            public boolean isScalingFixBusy() {
+                                return mScalingCycleInProgress || mPendingBootCheckRunnable != null;
+                            }
+
+                            @Override
+                            public void onWatcherRevoked() {
+                                syncWatcherState();
+                                finishIfIdle();
+                            }
+                        });
         createNotificationChannel();
     }
 
@@ -154,34 +314,73 @@ public class DisplayModeService extends Service {
                 .build();
     }
 
+    private String currentNotificationText() {
+        if (mScalingCycleInProgress) {
+            return "Fixing UI scaling...";
+        }
+        if (mOverlayView != null && !sActiveOverlayDescription.isEmpty()) {
+            return "Active: " + sActiveOverlayDescription;
+        }
+        if (mPendingBootCheckRunnable != null) {
+            return "Checking post-boot UI scaling...";
+        }
+        if (mWatcher != null && mWatcher.isActive()) {
+            return "Watching foreground apps (Usage Access)";
+        }
+        if (needsDeferredBootScalingFix()) {
+            return "Waiting for display wake to check UI scaling";
+        }
+        return "Processing display mode...";
+    }
+
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        if (mOverlayView == null) {
-            startForeground(NOTIF_ID, buildNotification("Processing display mode..."));
+        mLastStartId = startId;
+        startForeground(NOTIF_ID, buildNotification(currentNotificationText()));
+
+        if (intent == null) {
+            Log.i(TAG, "DisplayModeService restarted with null intent; syncing state");
+            handleSyncState();
+            return finishAndReturnStickyMode();
         }
 
-        String action = intent != null ? intent.getAction() : null;
-        Bundle extras = intent != null ? intent.getExtras() : null;
+        String action = intent.getAction();
+        Bundle extras = intent.getExtras();
         boolean silent = readBooleanExtra(extras, EXTRA_SILENT, false);
+        boolean trustedInternal = hasValidInternalToken(intent);
         Log.i(TAG, "DisplayModeService onStartCommand action: " + action);
 
         if (ACTION_CONFIRM_MODE.equals(action)) {
-            cancelAutoRevert();
-            showToast("Display Mode confirmed", silent);
-            finishIfIdle();
-            return START_NOT_STICKY;
-        }
-
-        cancelAutoRevert();
-
-        if (ACTION_MODE_120HZ.equals(action)) {
-            cancelScalingCycle();
-            switchTo1440p120(silent, readStringExtra(extras, EXTRA_SOURCE_PACKAGE, ""));
+            if (!trustedInternal) {
+                Log.w(TAG, "Ignoring untrusted external CONFIRM_MODE action");
+            } else {
+                cancelAutoRevert();
+                showToast("Display Mode confirmed", silent);
+            }
+        } else if (ACTION_REVERT_TEST.equals(action)) {
+            if (!trustedInternal) {
+                Log.w(TAG, "Ignoring untrusted external REVERT_TEST action");
+            } else {
+                executePendingRevert(silent);
+            }
+        } else if (ACTION_SYNC_STATE.equals(action)) {
+            if (!trustedInternal) {
+                Log.w(TAG, "Ignoring untrusted external SYNC_STATE action");
+            } else {
+                handleSyncState();
+            }
+        } else if (ACTION_BOOT_INIT.equals(action)) {
+            if (!trustedInternal) {
+                Log.w(TAG, "Ignoring untrusted external BOOT_INIT action");
+            } else {
+                handleBootInit();
+            }
+        } else if (ACTION_MODE_120HZ.equals(action)) {
+            switchTo120Hz(silent, readStringExtra(extras, EXTRA_SOURCE_PACKAGE, ""));
         } else if (ACTION_MODE_RESET.equals(action)) {
             cancelScalingCycle();
             resetDisplayMode(silent);
         } else if (ACTION_MODE_SET.equals(action)) {
-            cancelScalingCycle();
             if (extras != null) {
                 int modeId = readIntExtra(extras, EXTRA_MODE_ID, 0);
                 int width = readIntExtra(extras, EXTRA_WIDTH, 0);
@@ -195,8 +394,8 @@ public class DisplayModeService extends Service {
                 showToast("MODE_SET requires mode_id or width/height", silent);
             }
         } else if (ACTION_MODE_TOGGLE.equals(action)) {
-            cancelScalingCycle();
             if (mOverlayView != null) {
+                cancelScalingCycle();
                 resetDisplayMode(silent);
             } else {
                 int modeId = readIntExtra(extras, EXTRA_MODE_ID, 0);
@@ -207,76 +406,217 @@ public class DisplayModeService extends Service {
                 if (modeId > 0 || (width > 0 && height > 0)) {
                     applyMode(modeId, width, height, fps, sourcePkg, 0L, silent);
                 } else {
-                    switchTo1440p120(silent, sourcePkg);
+                    switchTo120Hz(silent, sourcePkg);
                 }
             }
         } else if (ACTION_MODE_LIST.equals(action)) {
             listSupportedModes(silent);
         } else if (ACTION_MODE_FIX_SCALING.equals(action)) {
             boolean onlyIfBroken = readBooleanExtra(extras, EXTRA_ONLY_IF_BROKEN, false);
-            boolean bootFix = readBooleanExtra(extras, EXTRA_BOOT_FIX, false);
+            boolean bootFix = trustedInternal && readBooleanExtra(extras, EXTRA_BOOT_FIX, false);
             handleFixScaling(onlyIfBroken, bootFix, silent);
         } else {
             Log.w(TAG, "Ignoring unsupported action: " + action);
         }
 
+        return finishAndReturnStickyMode();
+    }
+
+    private int finishAndReturnStickyMode() {
         finishIfIdle();
-        return START_NOT_STICKY;
+        return shouldStayAliveForBackgroundEvents() ? START_STICKY : START_NOT_STICKY;
+    }
+
+    private boolean shouldStayAliveForBackgroundEvents() {
+        return (mWatcher != null && mWatcher.isActive()) || needsDeferredBootScalingFix();
+    }
+
+    private boolean isInteractive() {
+        return mPowerManager == null || mPowerManager.isInteractive();
+    }
+
+    private boolean needsDeferredBootScalingFix() {
+        return needsDeferredBootScalingFix(this, mRuleStore);
     }
 
     private void finishIfIdle() {
-        if (mOverlayView == null && mPendingBootCheckRunnable == null && !sScalingCycleInProgress) {
+        if (mOverlayView != null
+                || mPendingBootCheckRunnable != null
+                || mScalingCycleInProgress
+                || (mWatcher != null && mWatcher.isActive())
+                || needsDeferredBootScalingFix()) {
+            updateScreenReceiverRegistration();
+            startForeground(NOTIF_ID, buildNotification(currentNotificationText()));
+            return;
+        }
+        unregisterScreenReceiver();
+        if (mLastStartId > 0) {
+            if (stopSelfResult(mLastStartId)) {
+                stopForeground(true);
+            }
+        } else {
             stopForeground(true);
             stopSelf();
         }
     }
 
+    private void handleBootInit() {
+        updateScreenReceiverRegistration();
+        if (needsDeferredBootScalingFix()) {
+            if (isInteractive()) {
+                scheduleBootScalingCheck(true, !mRuleStore.isShowToasts());
+            } else {
+                Log.i(TAG, "Boot scaling check deferred until display wakes");
+            }
+        }
+        syncWatcherState();
+    }
+
+    private void handleSyncState() {
+        if (!mRuleStore.isBootScalingFixEnabled() && mPendingBootCheckRunnable != null) {
+            cancelPendingBootCheck();
+        }
+        updateScreenReceiverRegistration();
+        if (needsDeferredBootScalingFix()
+                && isInteractive()
+                && mPendingBootCheckRunnable == null
+                && !mScalingCycleInProgress) {
+            scheduleBootScalingCheck(true, !mRuleStore.isShowToasts());
+        }
+        syncWatcherState();
+    }
+
+    private void syncWatcherState() {
+        if (mWatcher == null) {
+            return;
+        }
+        boolean eligible = mWatcher.isEligible();
+        if (eligible && !mWatcher.isActive()) {
+            sWatcherRunning = true;
+            mWatcher.start(isInteractive());
+            notifyStateChanged();
+        } else if (!eligible && mWatcher.isActive()) {
+            sWatcherRunning = false;
+            mWatcher.stopAndResetRuleOverlay();
+            notifyStateChanged();
+        } else {
+            sWatcherRunning = mWatcher.isActive();
+        }
+    }
+
+    private void updateScreenReceiverRegistration() {
+        boolean needed =
+                (mWatcher != null && mWatcher.isActive())
+                        || mPendingBootCheckRunnable != null
+                        || needsDeferredBootScalingFix();
+        if (needed && !mScreenReceiverRegistered) {
+            IntentFilter filter = new IntentFilter();
+            filter.addAction(Intent.ACTION_SCREEN_ON);
+            filter.addAction(Intent.ACTION_SCREEN_OFF);
+            if (Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(mScreenReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+            } else {
+                registerReceiver(mScreenReceiver, filter);
+            }
+            mScreenReceiverRegistered = true;
+        } else if (!needed && mScreenReceiverRegistered) {
+            unregisterScreenReceiver();
+        }
+    }
+
+    private void unregisterScreenReceiver() {
+        if (mScreenReceiverRegistered) {
+            try {
+                unregisterReceiver(mScreenReceiver);
+            } catch (IllegalArgumentException ignored) {
+            }
+            mScreenReceiverRegistered = false;
+        }
+    }
+
+    private void onScreenOn() {
+        if (needsDeferredBootScalingFix()
+                && mPendingBootCheckRunnable == null
+                && !mScalingCycleInProgress) {
+            scheduleBootScalingCheck(true, !mRuleStore.isShowToasts());
+        }
+        if (mWatcher != null && mWatcher.isActive()) {
+            mWatcher.resumePolling();
+        }
+        finishIfIdle();
+    }
+
+    private void onScreenOff() {
+        if (mWatcher != null) {
+            mWatcher.pausePolling();
+        }
+        if (mPendingBootCheckRunnable != null) {
+            cancelPendingBootCheck();
+        }
+        finishIfIdle();
+    }
+
     private void handleFixScaling(
             final boolean onlyIfBroken, boolean bootFix, final boolean silent) {
-        if (sScalingCycleInProgress) {
+        if (mScalingCycleInProgress) {
             Log.i(TAG, "Scaling cycle already in progress; ignoring duplicate request");
             return;
         }
+        if (onlyIfBroken && mAutoRevertState.hasPendingRevert()) {
+            Log.i(TAG, "Skipping scaling check while display mode confirmation is pending");
+            return;
+        }
         if (bootFix) {
-            cancelPendingBootCheck();
-            sBootCheckPending = true;
-            if (mOverlayView == null) {
-                startForeground(NOTIF_ID, buildNotification("Checking post-boot UI scaling..."));
-            }
-            mPendingBootCheckRunnable =
-                    new Runnable() {
-                        @Override
-                        public void run() {
-                            mPendingBootCheckRunnable = null;
-                            sBootCheckPending = false;
-                            RuleStore store = new RuleStore(DisplayModeService.this);
-                            if (!store.isBootScalingFixEnabled()) {
-                                finishIfIdle();
-                                return;
-                            }
-                            if (mPowerManager != null && !mPowerManager.isInteractive()) {
-                                Log.i(TAG, "Boot scaling check deferred until display wakes");
-                                finishIfIdle();
-                                return;
-                            }
-                            int bootCount = DisplayModeHelper.getBootCount(DisplayModeService.this);
-                            if (bootCount > 0 && store.getLastBootFixCount() == bootCount) {
-                                Log.i(TAG, "Boot scaling check already ran for boot " + bootCount);
-                                finishIfIdle();
-                                return;
-                            }
-                            if (bootCount > 0) {
-                                store.setLastBootFixCount(bootCount);
-                            }
-                            runScalingCycle(onlyIfBroken, silent);
-                            finishIfIdle();
-                        }
-                    };
-            mHandler.postDelayed(mPendingBootCheckRunnable, BOOT_SCALING_DELAY_MS);
+            scheduleBootScalingCheck(onlyIfBroken, silent);
             return;
         }
         cancelPendingBootCheck();
         runScalingCycle(onlyIfBroken, silent);
+    }
+
+    private void scheduleBootScalingCheck(final boolean onlyIfBroken, final boolean silent) {
+        cancelPendingBootCheck();
+        mPendingBootCheckRunnable =
+                new Runnable() {
+                    @Override
+                    public void run() {
+                        mPendingBootCheckRunnable = null;
+                        if (!mRuleStore.isBootScalingFixEnabled()) {
+                            finishIfIdle();
+                            return;
+                        }
+                        if (!isInteractive()) {
+                            Log.i(TAG, "Boot scaling check deferred until display wakes");
+                            finishIfIdle();
+                            return;
+                        }
+                        if (!canDrawOverlays(DisplayModeService.this)) {
+                            Log.w(TAG, "Boot scaling check deferred: SYSTEM_ALERT_WINDOW missing");
+                            finishIfIdle();
+                            return;
+                        }
+                        if (onlyIfBroken && mAutoRevertState.hasPendingRevert()) {
+                            Log.i(
+                                    TAG,
+                                    "Boot scaling check deferred while mode confirmation is"
+                                            + " pending");
+                            finishIfIdle();
+                            return;
+                        }
+                        int bootCount = DisplayModeHelper.getBootCount(DisplayModeService.this);
+                        if (bootCount > 0 && mRuleStore.getLastBootFixCount() == bootCount) {
+                            Log.i(TAG, "Boot scaling check already ran for boot " + bootCount);
+                            finishIfIdle();
+                            return;
+                        }
+                        if (bootCount > 0) {
+                            mRuleStore.setLastBootFixCount(bootCount);
+                        }
+                        runScalingCycle(onlyIfBroken, silent);
+                        finishIfIdle();
+                    }
+                };
+        mHandler.postDelayed(mPendingBootCheckRunnable, BOOT_SCALING_DELAY_MS);
     }
 
     private void runScalingCycle(boolean onlyIfBroken, final boolean silent) {
@@ -284,7 +624,7 @@ public class DisplayModeService extends Service {
             Log.i(TAG, "Scaling check: UI scaling is healthy; skipping cycle");
             return;
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) {
+        if (!canDrawOverlays(this)) {
             Log.e(
                     TAG,
                     "SYSTEM_ALERT_WINDOW permission missing. Grant with: "
@@ -307,7 +647,7 @@ public class DisplayModeService extends Service {
         final String priorDescription = sActiveOverlayDescription;
         final String priorSourcePkg = sActiveSourcePackage;
 
-        sScalingCycleInProgress = true;
+        mScalingCycleInProgress = true;
         boolean applied =
                 applyOverlayMode(
                         cycleMode.getModeId(),
@@ -316,7 +656,7 @@ public class DisplayModeService extends Service {
                         0L,
                         true);
         if (!applied) {
-            sScalingCycleInProgress = false;
+            mScalingCycleInProgress = false;
             return;
         }
         Log.i(
@@ -331,7 +671,7 @@ public class DisplayModeService extends Service {
                     @Override
                     public void run() {
                         mScalingCycleRunnable = null;
-                        sScalingCycleInProgress = false;
+                        mScalingCycleInProgress = false;
                         if (priorModeId > 0) {
                             applyOverlayMode(
                                     priorModeId, priorDescription, priorSourcePkg, 0L, true);
@@ -352,7 +692,6 @@ public class DisplayModeService extends Service {
             mHandler.removeCallbacks(mPendingBootCheckRunnable);
             mPendingBootCheckRunnable = null;
         }
-        sBootCheckPending = false;
     }
 
     private void cancelScalingCycleTimerOnly() {
@@ -365,13 +704,14 @@ public class DisplayModeService extends Service {
     private void cancelScalingCycle() {
         cancelPendingBootCheck();
         cancelScalingCycleTimerOnly();
-        sScalingCycleInProgress = false;
+        mScalingCycleInProgress = false;
     }
 
-    private void switchTo1440p120(boolean silent, String sourcePkg) {
+    private void switchTo120Hz(boolean silent, String sourcePkg) {
         Display.Mode[] modes = DisplayModeHelper.getSupportedModes(this);
         Display.Mode chosen = DisplayModeHelper.findBest120HzMode(modes);
         if (chosen != null) {
+            cancelScalingCycle();
             applyOverlayMode(
                     chosen.getModeId(),
                     DisplayModeHelper.formatMode(chosen),
@@ -379,7 +719,7 @@ public class DisplayModeService extends Service {
                     0L,
                     silent);
         } else {
-            Log.e(TAG, "No 120Hz mode found (checked 2560x1440 and 1920x1080 > 100Hz)");
+            Log.e(TAG, "No >100Hz mode supported by display");
             showToast("No 120Hz mode supported by display", silent);
         }
     }
@@ -401,6 +741,7 @@ public class DisplayModeService extends Service {
         Display.Mode match =
                 DisplayModeHelper.findBestMode(modes, modeId, targetW, targetH, targetFps);
         if (match != null) {
+            cancelScalingCycle();
             applyOverlayMode(
                     match.getModeId(),
                     DisplayModeHelper.formatMode(match),
@@ -444,7 +785,7 @@ public class DisplayModeService extends Service {
 
     private boolean applyOverlayMode(
             int modeId, String description, String sourcePkg, long autoRevertMs, boolean silent) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) {
+        if (!canDrawOverlays(this)) {
             Log.e(
                     TAG,
                     "SYSTEM_ALERT_WINDOW permission missing. Grant with: "
@@ -493,13 +834,21 @@ public class DisplayModeService extends Service {
             sActiveOverlayDescription = description;
             sActiveSourcePackage = sourcePkg != null ? sourcePkg : "";
 
+            if (!mScalingCycleInProgress && mWatcher != null && sActiveSourcePackage.isEmpty()) {
+                mWatcher.onManualOverlayChange();
+            }
+
             startForeground(NOTIF_ID, buildNotification("Active: " + description));
             Log.i(TAG, "Switched display to: " + description);
             showToast("Display Mode: " + description, silent);
             notifyStateChanged();
 
             if (autoRevertMs > 0L) {
-                scheduleAutoRevert(autoRevertMs, priorModeId, priorDescription, priorSourcePkg);
+                mAutoRevertState.onTestModeApplied(
+                        priorModeId, priorDescription, priorSourcePkg, silent);
+                scheduleAutoRevert(autoRevertMs);
+            } else {
+                cancelAutoRevert();
             }
             return true;
         } catch (Exception e) {
@@ -512,38 +861,55 @@ public class DisplayModeService extends Service {
         }
     }
 
-    private void scheduleAutoRevert(
-            long delayMs,
-            final int priorModeId,
-            final String priorDescription,
-            final String priorSourcePkg) {
-        cancelAutoRevert();
+    private void scheduleAutoRevert(long delayMs) {
+        cancelAutoRevertTimerOnly();
         mAutoRevertRunnable =
                 new Runnable() {
                     @Override
                     public void run() {
                         mAutoRevertRunnable = null;
                         Log.w(TAG, "Mode confirmation timed out; auto-reverting display mode.");
-                        if (priorModeId > 0) {
-                            applyOverlayMode(
-                                    priorModeId, priorDescription, priorSourcePkg, 0L, false);
-                        } else {
-                            resetDisplayMode(false);
-                            finishIfIdle();
-                        }
+                        executePendingRevert(false);
+                        finishIfIdle();
                     }
                 };
         mHandler.postDelayed(mAutoRevertRunnable, delayMs);
     }
 
-    private void cancelAutoRevert() {
+    private void executePendingRevert(boolean silentOverride) {
+        cancelAutoRevertTimerOnly();
+        AutoRevertState.PendingRevert revert = mAutoRevertState.consumePendingRevert();
+        if (revert == null) {
+            Log.i(TAG, "No pending safety test to revert.");
+            return;
+        }
+        boolean effectiveSilent = silentOverride || revert.silent;
+        if (revert.priorModeId > 0) {
+            applyOverlayMode(
+                    revert.priorModeId,
+                    revert.priorDescription,
+                    revert.priorSourcePkg,
+                    0L,
+                    effectiveSilent);
+        } else {
+            resetDisplayMode(effectiveSilent);
+        }
+    }
+
+    private void cancelAutoRevertTimerOnly() {
         if (mAutoRevertRunnable != null) {
             mHandler.removeCallbacks(mAutoRevertRunnable);
             mAutoRevertRunnable = null;
         }
     }
 
+    private void cancelAutoRevert() {
+        cancelAutoRevertTimerOnly();
+        mAutoRevertState.clear();
+    }
+
     private void resetDisplayMode(boolean silent) {
+        cancelAutoRevert();
         if (mOverlayView != null) {
             try {
                 mWindowManager.removeView(mOverlayView);
@@ -557,6 +923,9 @@ public class DisplayModeService extends Service {
             sActiveOverlayModeId = 0;
             sActiveOverlayDescription = "";
             sActiveSourcePackage = "";
+            if (!mScalingCycleInProgress && mWatcher != null) {
+                mWatcher.onManualOverlayChange();
+            }
             notifyStateChanged();
         } else {
             Log.i(TAG, "No active overlay to reset.");
@@ -640,6 +1009,15 @@ public class DisplayModeService extends Service {
 
     @Override
     public void onDestroy() {
+        sServiceRunning = false;
+        unregisterScreenReceiver();
+        if (mWatcher != null) {
+            mWatcher.stopWithoutReset();
+        }
+        if (sWatcherRunning) {
+            sWatcherRunning = false;
+            notifyStateChanged();
+        }
         cancelAutoRevert();
         cancelScalingCycle();
         if (mOverlayView != null) {

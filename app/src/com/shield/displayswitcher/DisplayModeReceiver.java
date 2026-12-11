@@ -3,7 +3,6 @@ package com.shield.displayswitcher;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
-import android.os.Build;
 import android.util.Log;
 
 /**
@@ -28,18 +27,6 @@ public class DisplayModeReceiver extends BroadcastReceiver {
             serviceIntent.putExtras(intent.getExtras());
         }
 
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(serviceIntent);
-            } else {
-                context.startService(serviceIntent);
-            }
-        } catch (Exception e) {
-            Log.e(TAG, "Error starting DisplayModeService: " + e.getMessage(), e);
-            try {
-                context.startService(serviceIntent);
-            } catch (Exception ignored) {
-            }
-        }
+        DisplayModeService.startServiceCompat(context, serviceIntent);
     }
 }

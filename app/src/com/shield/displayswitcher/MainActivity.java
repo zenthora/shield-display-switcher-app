@@ -228,7 +228,7 @@ public class MainActivity extends Activity {
         if (mDisplayManager != null) {
             mDisplayManager.registerDisplayListener(mDisplayListener, mUiHandler);
         }
-        UsageWatcherService.syncState(this);
+        DisplayModeService.syncState(this);
         refreshUi();
     }
 
@@ -282,7 +282,7 @@ public class MainActivity extends Activity {
             watcherStateLabel = "Off";
         } else if (!hasUsage) {
             watcherStateLabel = "Needs Permission";
-        } else if (UsageWatcherService.isRunning()) {
+        } else if (DisplayModeService.isWatcherRunning()) {
             watcherStateLabel = "Running";
         } else {
             watcherStateLabel = "Starting";
@@ -343,6 +343,7 @@ public class MainActivity extends Activity {
                         .show();
             }
         }
+        DisplayModeService.syncState(this);
         refreshUi();
     }
 
@@ -350,14 +351,7 @@ public class MainActivity extends Activity {
         boolean nextEnabled = !mRuleStore.isWatcherEnabled();
         mRuleStore.setWatcherMode(
                 nextEnabled ? RuleStore.WATCHER_MODE_USAGE_STATS : RuleStore.WATCHER_MODE_OFF);
-        UsageWatcherService.syncState(this);
-        if (!nextEnabled
-                && !UsageWatcherService.isRunning()
-                && DisplayModeService.getActiveOverlayModeId() > 0
-                && DisplayModeService.getActiveRulePackage() != null
-                && !DisplayModeService.getActiveRulePackage().isEmpty()) {
-            startModeService(DisplayModeService.ACTION_MODE_RESET, null);
-        }
+        DisplayModeService.syncState(this);
         refreshUi();
 
         if (nextEnabled && !DisplayModeHelper.hasUsageStatsPermission(this)) {
@@ -498,8 +492,8 @@ public class MainActivity extends Activity {
                                     @Override
                                     public void onClick(DialogInterface dialog, int which) {
                                         cancelSafetyTimer();
-                                        startModeService(
-                                                DisplayModeService.ACTION_CONFIRM_MODE, null);
+                                        DisplayModeService.confirmMode(
+                                                MainActivity.this, !mRuleStore.isShowToasts());
                                     }
                                 })
                         .setNegativeButton(
@@ -508,8 +502,8 @@ public class MainActivity extends Activity {
                                     @Override
                                     public void onClick(DialogInterface dialog, int which) {
                                         cancelSafetyTimer();
-                                        startModeService(
-                                                DisplayModeService.ACTION_MODE_RESET, null);
+                                        DisplayModeService.revertPendingTest(
+                                                MainActivity.this, !mRuleStore.isShowToasts());
                                     }
                                 })
                         .create();
