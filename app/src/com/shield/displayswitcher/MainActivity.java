@@ -4,11 +4,11 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.BroadcastReceiver;
 import android.content.Context;
-import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.content.res.Configuration;
 import android.graphics.Color;
 import android.hardware.display.DisplayManager;
 import android.net.Uri;
@@ -29,13 +29,14 @@ import android.widget.Toast;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
-import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /** D-pad-friendly Android TV dashboard for managing per-app display rules and testing modes. */
 public class MainActivity extends Activity {
@@ -69,18 +70,17 @@ public class MainActivity extends Activity {
     private Button mBtnDebounce;
     private Button mBtnToastsToggle;
     private Button mBtnBootFixToggle;
+    private Button mBtnAddRule;
     private LinearLayout mRulesContainer;
     private CountDownTimer mSafetyTimer;
     private AlertDialog mSafetyDialog;
 
+    private List<DisplayModeRule> mRenderedRules;
+    private final ExecutorService mAppLoaderExecutor = Executors.newSingleThreadExecutor();
+    private boolean mLoadingApps = false;
+
     private final Handler mUiHandler = new Handler(Looper.getMainLooper());
-    private final Runnable mDelayedRefreshRunnable =
-            new Runnable() {
-                @Override
-                public void run() {
-                    refreshUi();
-                }
-            };
+    private final Runnable mDelayedRefreshRunnable = this::refreshUi;
 
     private final BroadcastReceiver mStateReceiver =
             new BroadcastReceiver() {
@@ -138,80 +138,29 @@ public class MainActivity extends Activity {
         mBtnDebounce = findViewById(R.id.btn_debounce);
         mBtnToastsToggle = findViewById(R.id.btn_toasts_toggle);
         mBtnBootFixToggle = findViewById(R.id.btn_boot_fix_toggle);
+        mBtnAddRule = findViewById(R.id.btn_add_rule);
         mRulesContainer = findViewById(R.id.rules_container);
 
         Button btnFixScaling = findViewById(R.id.btn_fix_scaling);
         Button btnBrowseModes = findViewById(R.id.btn_browse_modes);
         Button btnPermissions = findViewById(R.id.btn_permissions);
-        Button btnAddRule = findViewById(R.id.btn_add_rule);
 
-        View.OnClickListener scalingFixClickListener =
-                new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        triggerScalingFix();
-                    }
-                };
+        View.OnClickListener scalingFixClickListener = v -> triggerScalingFix();
         mBtnFixScalingBanner.setOnClickListener(scalingFixClickListener);
         btnFixScaling.setOnClickListener(scalingFixClickListener);
 
         mBtnToggle120Hz.setOnClickListener(
-                new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        startModeService(DisplayModeService.ACTION_MODE_TOGGLE, null);
-                    }
-                });
-        btnBrowseModes.setOnClickListener(
-                new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        showSupportedModesBrowser();
-                    }
-                });
-        btnPermissions.setOnClickListener(
-                new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        showPermissionsDialog();
-                    }
-                });
-        mBtnWatcherToggle.setOnClickListener(
-                new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        toggleAutoSwitch();
-                    }
-                });
-        mBtnDebounce.setOnClickListener(
-                new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        cycleDebounce();
-                    }
-                });
-        mBtnToastsToggle.setOnClickListener(
-                new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        mRuleStore.setShowToasts(!mRuleStore.isShowToasts());
-                        refreshUi();
-                    }
-                });
-        mBtnBootFixToggle.setOnClickListener(
-                new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        toggleBootScalingFix();
-                    }
-                });
-        btnAddRule.setOnClickListener(
-                new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        showAppPickerDialog();
-                    }
-                });
+                v -> startModeService(DisplayModeService.ACTION_MODE_TOGGLE, null));
+        btnBrowseModes.setOnClickListener(v -> showSupportedModesBrowser());
+        btnPermissions.setOnClickListener(v -> showPermissionsDialog());
+        mBtnWatcherToggle.setOnClickListener(v -> toggleAutoSwitch());
+        mBtnDebounce.setOnClickListener(v -> cycleDebounce());
+        mBtnToastsToggle.setOnClickListener(v -> {
+            mRuleStore.setShowToasts(!mRuleStore.isShowToasts());
+            refreshUi();
+        });
+        mBtnBootFixToggle.setOnClickListener(v -> toggleBootScalingFix());
+        mBtnAddRule.setOnClickListener(v -> showAppPickerDialog());
 
         mBtnToggle120Hz.requestFocus();
     }
@@ -244,6 +193,18 @@ public class MainActivity extends Activity {
         } catch (IllegalArgumentException ignored) {
         }
         dismissSafetyDialog();
+    }
+
+    @Override
+    protected void onDestroy() {
+        mAppLoaderExecutor.shutdownNow();
+        super.onDestroy();
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        refreshUi();
     }
 
     private void refreshUi() {
@@ -323,7 +284,6 @@ public class MainActivity extends Activity {
         Bundle extras = new Bundle();
         extras.putBoolean(DisplayModeService.EXTRA_ONLY_IF_BROKEN, false);
         extras.putBoolean(DisplayModeService.EXTRA_BOOT_FIX, false);
-        extras.putBoolean(DisplayModeService.EXTRA_SILENT, !mRuleStore.isShowToasts());
         startModeService(DisplayModeService.ACTION_MODE_FIX_SCALING, extras);
         mUiHandler.removeCallbacks(mDelayedRefreshRunnable);
         mUiHandler.postDelayed(mDelayedRefreshRunnable, 2500L);
@@ -365,26 +325,36 @@ public class MainActivity extends Activity {
                                     + getPackageName()
                                     + " GET_USAGE_STATS allow")
                     .setPositiveButton(
-                            "Usage Access Settings",
-                            new DialogInterface.OnClickListener() {
-                                @Override
-                                public void onClick(DialogInterface dialog, int which) {
-                                    openUsageAccessSettings();
-                                }
-                            })
+                            "Usage Access Settings", (dialog, which) -> openUsageAccessSettings())
                     .setNegativeButton("Later", null)
                     .show();
         }
     }
 
     private void renderRules() {
-        mRulesContainer.removeAllViews();
         List<DisplayModeRule> rules = mRuleStore.getRules();
+        if (mRenderedRules != null && mRenderedRules.equals(rules)) {
+            return;
+        }
+
+        View currentFocus = getCurrentFocus();
+        String focusedPackage = null;
+        int focusedIndex = -1;
+        if (currentFocus != null && currentFocus.getParent() == mRulesContainer) {
+            Object tag = currentFocus.getTag();
+            if (tag instanceof String) {
+                focusedPackage = (String) tag;
+            }
+            focusedIndex = mRulesContainer.indexOfChild(currentFocus);
+        }
+
+        mRulesContainer.removeAllViews();
         mTvRulesEmpty.setVisibility(rules.isEmpty() ? View.VISIBLE : View.GONE);
 
         int padH = dp(16);
         int padV = dp(12);
         int marginBottom = dp(8);
+        View restoredFocusView = null;
 
         for (final DisplayModeRule rule : rules) {
             Button row = new Button(this);
@@ -401,6 +371,7 @@ public class MainActivity extends Activity {
             row.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);
             row.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
             row.setTextColor(rule.enabled ? Color.WHITE : Color.parseColor("#7D8E9E"));
+            row.setTag(rule.packageName);
             row.setText(
                     rule.appLabel
                             + " ("
@@ -408,14 +379,25 @@ public class MainActivity extends Activity {
                             + ")  ->  "
                             + rule.describeMode()
                             + (rule.enabled ? "" : " [PAUSED]"));
-            row.setOnClickListener(
-                    new View.OnClickListener() {
-                        @Override
-                        public void onClick(View v) {
-                            showRuleActionsDialog(rule);
-                        }
-                    });
+            row.setOnClickListener(v -> showRuleActionsDialog(rule));
             mRulesContainer.addView(row);
+
+            if (focusedPackage != null && focusedPackage.equals(rule.packageName)) {
+                restoredFocusView = row;
+            }
+        }
+
+        mRenderedRules = new ArrayList<>(rules);
+
+        if (focusedIndex >= 0) {
+            if (restoredFocusView != null) {
+                restoredFocusView.requestFocus();
+            } else if (mRulesContainer.getChildCount() > 0) {
+                int clamped = Math.min(focusedIndex, mRulesContainer.getChildCount() - 1);
+                mRulesContainer.getChildAt(clamped).requestFocus();
+            } else if (mBtnAddRule != null) {
+                mBtnAddRule.requestFocus();
+            }
         }
     }
 
@@ -449,14 +431,7 @@ public class MainActivity extends Activity {
 
         new AlertDialog.Builder(this)
                 .setTitle("Supported Display Modes (Select to Test 10s)")
-                .setItems(
-                        labels,
-                        new DialogInterface.OnClickListener() {
-                            @Override
-                            public void onClick(DialogInterface dialog, int which) {
-                                testModeWithSafetyRevert(modes.get(which));
-                            }
-                        })
+                .setItems(labels, (dialog, which) -> testModeWithSafetyRevert(modes.get(which)))
                 .setNegativeButton("Close", null)
                 .show();
     }
@@ -488,23 +463,17 @@ public class MainActivity extends Activity {
                         .setCancelable(false)
                         .setPositiveButton(
                                 "Keep Mode",
-                                new DialogInterface.OnClickListener() {
-                                    @Override
-                                    public void onClick(DialogInterface dialog, int which) {
-                                        cancelSafetyTimer();
-                                        DisplayModeService.confirmMode(
-                                                MainActivity.this, !mRuleStore.isShowToasts());
-                                    }
+                                (dialog, which) -> {
+                                    cancelSafetyTimer();
+                                    DisplayModeService.confirmMode(
+                                            MainActivity.this, !mRuleStore.isShowToasts());
                                 })
                         .setNegativeButton(
                                 "Revert Now",
-                                new DialogInterface.OnClickListener() {
-                                    @Override
-                                    public void onClick(DialogInterface dialog, int which) {
-                                        cancelSafetyTimer();
-                                        DisplayModeService.revertPendingTest(
-                                                MainActivity.this, !mRuleStore.isShowToasts());
-                                    }
+                                (dialog, which) -> {
+                                    cancelSafetyTimer();
+                                    DisplayModeService.revertPendingTest(
+                                            MainActivity.this, !mRuleStore.isShowToasts());
                                 })
                         .create();
         mSafetyDialog.show();
@@ -547,7 +516,23 @@ public class MainActivity extends Activity {
     }
 
     private void showAppPickerDialog() {
-        final List<AppEntry> apps = loadLaunchableApps();
+        if (mLoadingApps || mAppLoaderExecutor.isShutdown()) {
+            return;
+        }
+        mLoadingApps = true;
+        mAppLoaderExecutor.execute(() -> {
+            final List<AppEntry> apps = loadLaunchableApps();
+            runOnUiThread(() -> {
+                mLoadingApps = false;
+                if (isFinishing() || isDestroyed()) {
+                    return;
+                }
+                presentAppPickerDialog(apps);
+            });
+        });
+    }
+
+    private void presentAppPickerDialog(final List<AppEntry> apps) {
         if (apps.isEmpty()) {
             Toast.makeText(this, "No launchable apps found", Toast.LENGTH_SHORT).show();
             return;
@@ -565,12 +550,9 @@ public class MainActivity extends Activity {
                 .setTitle("Select App for Display Rule")
                 .setItems(
                         labels,
-                        new DialogInterface.OnClickListener() {
-                            @Override
-                            public void onClick(DialogInterface dialog, int which) {
-                                AppEntry chosen = apps.get(which);
-                                showModeSelectionForApp(chosen.packageName, chosen.label);
-                            }
+                        (dialog, which) -> {
+                            AppEntry chosen = apps.get(which);
+                            showModeSelectionForApp(chosen.packageName, chosen.label);
                         })
                 .setNegativeButton("Cancel", null)
                 .show();
@@ -592,27 +574,24 @@ public class MainActivity extends Activity {
                 .setTitle("Target Mode for " + appLabel)
                 .setItems(
                         items,
-                        new DialogInterface.OnClickListener() {
-                            @Override
-                            public void onClick(DialogInterface dialog, int which) {
-                                if (which == modes.size()) {
-                                    mRuleStore.removeRule(packageName);
-                                    resetOverlayIfRuleActive(packageName);
-                                } else {
-                                    Display.Mode m = modes.get(which);
-                                    mRuleStore.saveRule(
-                                            new DisplayModeRule(
-                                                    packageName,
-                                                    appLabel,
-                                                    m.getPhysicalWidth(),
-                                                    m.getPhysicalHeight(),
-                                                    m.getRefreshRate(),
-                                                    m.getModeId(),
-                                                    true));
-                                    resetOverlayIfRuleActive(packageName);
-                                }
-                                refreshUi();
+                        (dialog, which) -> {
+                            if (which == modes.size()) {
+                                mRuleStore.removeRule(packageName);
+                                resetOverlayIfRuleActive(packageName);
+                            } else {
+                                Display.Mode m = modes.get(which);
+                                mRuleStore.saveRule(
+                                        new DisplayModeRule(
+                                                packageName,
+                                                appLabel,
+                                                m.getPhysicalWidth(),
+                                                m.getPhysicalHeight(),
+                                                m.getRefreshRate(),
+                                                m.getModeId(),
+                                                true));
+                                resetOverlayIfRuleActive(packageName);
                             }
+                            refreshUi();
                         })
                 .setNegativeButton("Cancel", null)
                 .show();
@@ -629,30 +608,27 @@ public class MainActivity extends Activity {
                 .setTitle(rule.appLabel + " -> " + rule.describeMode())
                 .setItems(
                         actions,
-                        new DialogInterface.OnClickListener() {
-                            @Override
-                            public void onClick(DialogInterface dialog, int which) {
-                                if (which == 0) {
-                                    showModeSelectionForApp(rule.packageName, rule.appLabel);
-                                } else if (which == 1) {
-                                    testModeWithSafetyRevert(
-                                            rule.modeId,
-                                            rule.width,
-                                            rule.height,
-                                            rule.fps,
-                                            rule.describeMode());
-                                } else if (which == 2) {
-                                    boolean nextRuleEnabled = !rule.enabled;
-                                    mRuleStore.saveRule(rule.withEnabled(nextRuleEnabled));
-                                    if (!nextRuleEnabled) {
-                                        resetOverlayIfRuleActive(rule.packageName);
-                                    }
-                                    refreshUi();
-                                } else if (which == 3) {
-                                    mRuleStore.removeRule(rule.packageName);
+                        (dialog, which) -> {
+                            if (which == 0) {
+                                showModeSelectionForApp(rule.packageName, rule.appLabel);
+                            } else if (which == 1) {
+                                testModeWithSafetyRevert(
+                                        rule.modeId,
+                                        rule.width,
+                                        rule.height,
+                                        rule.fps,
+                                        rule.describeMode());
+                            } else if (which == 2) {
+                                boolean nextRuleEnabled = !rule.enabled;
+                                mRuleStore.saveRule(rule.withEnabled(nextRuleEnabled));
+                                if (!nextRuleEnabled) {
                                     resetOverlayIfRuleActive(rule.packageName);
-                                    refreshUi();
                                 }
+                                refreshUi();
+                            } else if (which == 3) {
+                                mRuleStore.removeRule(rule.packageName);
+                                resetOverlayIfRuleActive(rule.packageName);
+                                refreshUi();
                             }
                         })
                 .setNegativeButton("Close", null)
@@ -681,21 +657,8 @@ public class MainActivity extends Activity {
                 .setTitle("Permissions & Setup")
                 .setMessage(message)
                 .setPositiveButton(
-                        "Usage Access Settings",
-                        new DialogInterface.OnClickListener() {
-                            @Override
-                            public void onClick(DialogInterface dialog, int which) {
-                                openUsageAccessSettings();
-                            }
-                        })
-                .setNeutralButton(
-                        "Overlay Settings",
-                        new DialogInterface.OnClickListener() {
-                            @Override
-                            public void onClick(DialogInterface dialog, int which) {
-                                openOverlaySettings();
-                            }
-                        })
+                        "Usage Access Settings", (dialog, which) -> openUsageAccessSettings())
+                .setNeutralButton("Overlay Settings", (dialog, which) -> openOverlaySettings())
                 .setNegativeButton("Close", null)
                 .show();
     }
@@ -770,14 +733,11 @@ public class MainActivity extends Activity {
         List<AppEntry> result = new ArrayList<>(dedup.values());
         Collections.sort(
                 result,
-                new Comparator<AppEntry>() {
-                    @Override
-                    public int compare(AppEntry a, AppEntry b) {
-                        if (a.pinned != b.pinned) {
-                            return a.pinned ? -1 : 1;
-                        }
-                        return a.label.compareToIgnoreCase(b.label);
+                (a, b) -> {
+                    if (a.pinned != b.pinned) {
+                        return a.pinned ? -1 : 1;
                     }
+                    return a.label.compareToIgnoreCase(b.label);
                 });
         return result;
     }
@@ -793,21 +753,13 @@ public class MainActivity extends Activity {
     private void startModeService(String action, Bundle extras) {
         Intent serviceIntent = new Intent(this, DisplayModeService.class);
         serviceIntent.setAction(action);
-        if (extras != null) {
-            serviceIntent.putExtras(extras);
+        Bundle effectiveExtras = extras != null ? new Bundle(extras) : new Bundle();
+        if (!effectiveExtras.containsKey(DisplayModeService.EXTRA_SILENT)) {
+            effectiveExtras.putBoolean(DisplayModeService.EXTRA_SILENT, !mRuleStore.isShowToasts());
         }
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                startForegroundService(serviceIntent);
-            } else {
-                startService(serviceIntent);
-            }
-        } catch (Exception e) {
-            Toast.makeText(
-                            this,
-                            "Failed to update display mode: " + e.getMessage(),
-                            Toast.LENGTH_SHORT)
-                    .show();
+        serviceIntent.putExtras(effectiveExtras);
+        if (!DisplayModeService.startServiceCompat(this, serviceIntent)) {
+            Toast.makeText(this, "Failed to update display mode", Toast.LENGTH_SHORT).show();
         }
     }
 

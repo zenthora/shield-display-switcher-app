@@ -577,44 +577,41 @@ public class DisplayModeService extends Service {
     private void scheduleBootScalingCheck(final boolean onlyIfBroken, final boolean silent) {
         cancelPendingBootCheck();
         mPendingBootCheckRunnable =
-                new Runnable() {
-                    @Override
-                    public void run() {
-                        mPendingBootCheckRunnable = null;
-                        if (!mRuleStore.isBootScalingFixEnabled()) {
-                            finishIfIdle();
-                            return;
-                        }
-                        if (!isInteractive()) {
-                            Log.i(TAG, "Boot scaling check deferred until display wakes");
-                            finishIfIdle();
-                            return;
-                        }
-                        if (!canDrawOverlays(DisplayModeService.this)) {
-                            Log.w(TAG, "Boot scaling check deferred: SYSTEM_ALERT_WINDOW missing");
-                            finishIfIdle();
-                            return;
-                        }
-                        if (onlyIfBroken && mAutoRevertState.hasPendingRevert()) {
-                            Log.i(
-                                    TAG,
-                                    "Boot scaling check deferred while mode confirmation is"
-                                            + " pending");
-                            finishIfIdle();
-                            return;
-                        }
-                        int bootCount = DisplayModeHelper.getBootCount(DisplayModeService.this);
-                        if (bootCount > 0 && mRuleStore.getLastBootFixCount() == bootCount) {
-                            Log.i(TAG, "Boot scaling check already ran for boot " + bootCount);
-                            finishIfIdle();
-                            return;
-                        }
-                        if (bootCount > 0) {
-                            mRuleStore.setLastBootFixCount(bootCount);
-                        }
-                        runScalingCycle(onlyIfBroken, silent);
+                () -> {
+                    mPendingBootCheckRunnable = null;
+                    if (!mRuleStore.isBootScalingFixEnabled()) {
                         finishIfIdle();
+                        return;
                     }
+                    if (!isInteractive()) {
+                        Log.i(TAG, "Boot scaling check deferred until display wakes");
+                        finishIfIdle();
+                        return;
+                    }
+                    if (!canDrawOverlays(DisplayModeService.this)) {
+                        Log.w(TAG, "Boot scaling check deferred: SYSTEM_ALERT_WINDOW missing");
+                        finishIfIdle();
+                        return;
+                    }
+                    if (onlyIfBroken && mAutoRevertState.hasPendingRevert()) {
+                        Log.i(
+                                TAG,
+                                "Boot scaling check deferred while mode confirmation is"
+                                        + " pending");
+                        finishIfIdle();
+                        return;
+                    }
+                    int bootCount = DisplayModeHelper.getBootCount(DisplayModeService.this);
+                    if (bootCount > 0 && mRuleStore.getLastBootFixCount() == bootCount) {
+                        Log.i(TAG, "Boot scaling check already ran for boot " + bootCount);
+                        finishIfIdle();
+                        return;
+                    }
+                    if (bootCount > 0) {
+                        mRuleStore.setLastBootFixCount(bootCount);
+                    }
+                    runScalingCycle(onlyIfBroken, silent);
+                    finishIfIdle();
                 };
         mHandler.postDelayed(mPendingBootCheckRunnable, BOOT_SCALING_DELAY_MS);
     }
@@ -667,22 +664,18 @@ public class DisplayModeService extends Service {
 
         cancelScalingCycleTimerOnly();
         mScalingCycleRunnable =
-                new Runnable() {
-                    @Override
-                    public void run() {
-                        mScalingCycleRunnable = null;
-                        mScalingCycleInProgress = false;
-                        if (priorModeId > 0) {
-                            applyOverlayMode(
-                                    priorModeId, priorDescription, priorSourcePkg, 0L, true);
-                        } else {
-                            resetDisplayMode(true);
-                        }
-                        Log.i(TAG, "UI scaling cycle complete");
-                        showToast("UI scaling restored", silent);
-                        notifyStateChanged();
-                        finishIfIdle();
+                () -> {
+                    mScalingCycleRunnable = null;
+                    mScalingCycleInProgress = false;
+                    if (priorModeId > 0) {
+                        applyOverlayMode(priorModeId, priorDescription, priorSourcePkg, 0L, true);
+                    } else {
+                        resetDisplayMode(true);
                     }
+                    Log.i(TAG, "UI scaling cycle complete");
+                    showToast("UI scaling restored", silent);
+                    notifyStateChanged();
+                    finishIfIdle();
                 };
         mHandler.postDelayed(mScalingCycleRunnable, SCALING_CYCLE_HOLD_MS);
     }
@@ -864,14 +857,11 @@ public class DisplayModeService extends Service {
     private void scheduleAutoRevert(long delayMs) {
         cancelAutoRevertTimerOnly();
         mAutoRevertRunnable =
-                new Runnable() {
-                    @Override
-                    public void run() {
-                        mAutoRevertRunnable = null;
-                        Log.w(TAG, "Mode confirmation timed out; auto-reverting display mode.");
-                        executePendingRevert(false);
-                        finishIfIdle();
-                    }
+                () -> {
+                    mAutoRevertRunnable = null;
+                    Log.w(TAG, "Mode confirmation timed out; auto-reverting display mode.");
+                    executePendingRevert(false);
+                    finishIfIdle();
                 };
         mHandler.postDelayed(mAutoRevertRunnable, delayMs);
     }
