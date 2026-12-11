@@ -37,23 +37,21 @@ public final class UsageAppWatcher {
     private long mLastEventTimestamp = 0L;
     private long mLastPollTimestamp = 0L;
 
-    private final Runnable mPollRunnable =
-            new Runnable() {
-                @Override
-                public void run() {
-                    if (!mActive || !mPolling) {
-                        return;
-                    }
-                    if (!isEligible()) {
-                        mCallbacks.onWatcherRevoked();
-                        return;
-                    }
-                    pollForegroundApp();
-                    if (mActive && mPolling) {
-                        mHandler.postDelayed(this, POLL_INTERVAL_MS);
-                    }
-                }
-            };
+    private final Runnable mPollRunnable = this::onPollTick;
+
+    private void onPollTick() {
+        if (!mActive || !mPolling) {
+            return;
+        }
+        if (!isEligible()) {
+            mCallbacks.onWatcherRevoked();
+            return;
+        }
+        pollForegroundApp();
+        if (mActive && mPolling) {
+            mHandler.postDelayed(mPollRunnable, POLL_INTERVAL_MS);
+        }
+    }
 
     public UsageAppWatcher(
             Context context,

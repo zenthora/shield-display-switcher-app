@@ -131,26 +131,23 @@ public class ForegroundRuleController {
             return;
         }
         mPendingRestore =
-                new Runnable() {
-                    @Override
-                    public void run() {
-                        mPendingRestore = null;
-                        if (mRuleStore.isWatcherEnabled()
-                                && mRuleStore.getEnabledRule(mLastObservedPackage) != null) {
-                            Log.d(
-                                    TAG,
-                                    "Debounce guard aborted restore; foreground returned to "
-                                            + mLastObservedPackage);
-                            return;
-                        }
-                        if (hasActiveRuleOverlay()) {
-                            Log.i(
-                                    TAG,
-                                    "Debounce expired after leaving "
-                                            + activePackageForLog()
-                                            + "; restoring default display mode");
-                            mGateway.resetMode(!mRuleStore.isShowToasts());
-                        }
+                () -> {
+                    mPendingRestore = null;
+                    if (mRuleStore.isWatcherEnabled()
+                            && mRuleStore.getEnabledRule(mLastObservedPackage) != null) {
+                        Log.d(
+                                TAG,
+                                "Debounce guard aborted restore; foreground returned to "
+                                        + mLastObservedPackage);
+                        return;
+                    }
+                    if (hasActiveRuleOverlay()) {
+                        Log.i(
+                                TAG,
+                                "Debounce expired after leaving "
+                                        + activePackageForLog()
+                                        + "; restoring default display mode");
+                        mGateway.resetMode(!mRuleStore.isShowToasts());
                     }
                 };
         mScheduler.postDelayed(mPendingRestore, debounceMs);
