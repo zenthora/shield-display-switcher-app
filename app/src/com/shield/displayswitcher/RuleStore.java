@@ -17,7 +17,7 @@ import java.util.Map;
 import java.util.Set;
 
 /** SharedPreferences-backed store for per-app display rules and watcher settings. */
-public class RuleStore {
+public class RuleStore implements ForegroundRuleController.RuleRepository {
     private static final String TAG = "DisplaySwitcher";
     private static final String PREFS_NAME = "display_switcher_prefs";
     private static final String KEY_RULES_JSON = "rules_json";

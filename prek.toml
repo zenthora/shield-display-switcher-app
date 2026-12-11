@@ -57,6 +57,15 @@ entry = "google-java-format --aosp -i"
 types = ["java"]
 
 [[repos.hooks]]
+id = "test-shield-display-switcher"
+name = "run ShieldDisplaySwitcher unit tests"
+language = "system"
+stages = ["pre-push"]
+pass_filenames = false
+always_run = true
+entry = "bash ./app/test.sh"
+
+[[repos.hooks]]
 id = "build-shield-display-switcher"
 name = "build ShieldDisplaySwitcher APK"
 language = "system"
